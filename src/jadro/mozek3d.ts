@@ -1,5 +1,4 @@
 import { konstantyVazeb, vytvorCacheAgregace, vyberVazby, type HustotaVazeb } from './zavislosti.ts';
-import { konstantyHistorie, uOkrajeHistorie, cilHistorie, type ObalHistorie } from './historie.ts';
 import { barvaTagu, svetlaBarvaTagu, vytvorKresleniTagu, rozlozTagy3d, type BodTagu, type TagNaPlatne } from './tagy.ts';
 import type { TagMapy } from '../adapter.ts';
 import { vytvorPrvek } from '../dom-prvky.ts';
@@ -11,7 +10,7 @@ type Program3d = { program: WebGLProgram; atributy: string[]; u: Record<string, 
 interface Obdelnik { x0: number; y0: number; x1: number; y1: number }
 interface MistoPopisku { x: number; y: number; velikost: number; pismo: string; w: number }
 type Volno = (x0: number, y0: number, x1: number, y1: number) => boolean;
-interface Let3d { start: number; trvani: number; odKam: number[]; doKam: number[]; odCile: number[]; doCile: number[]; poTe: (() => void) | null; orientace: { osa: number[]; uhel: number }; odD: number; doD: number; bezpecnaD: number; konecPuvodni: number; lokalniNahoru: number[]; t?: number; navaz: { t0: number; cil: number[]; d: number } }
+interface Let3d { zachovejCil?: boolean; start: number; trvani: number; odKam: number[]; doKam: number[]; odCile: number[]; doCile: number[]; poTe: (() => void) | null; orientace: { osa: number[]; uhel: number }; odD: number; doD: number; bezpecnaD: number; konecPuvodni: number; lokalniNahoru: number[]; t?: number; navaz: { t0: number; cil: number[]; d: number } }
 export interface Kamera3d { kam: number[]; cil: number[]; nahoru: number[] }
 
 // Historie listu nesmí dodat NaN, extrémní souřadnice ani degenerovanou bázi kamery.
@@ -32,7 +31,7 @@ export interface Jadro3d {
  historie?: boolean; historieRucni?: boolean; pocetOdhalenych?: number;
  krokHistorie?(cas: number): boolean; uzelVHistorii?(i: number): boolean; alfaHistorie?(i: number): number; rucniHistorie?(): void;
     tagy?: TagMapy[]; vybranyTag?: number;
-    viditelneTagy?(): { uzly: number[]; cary: [number, number][] };
+    viditelneTagy?(bezHistorie?: boolean): { uzly: number[]; cary: [number, number][] };
 	platno3d: HTMLCanvasElement;
 	popisky3d: HTMLCanvasElement;
 	registruj: import('./mapa.ts').RegistracePosluchace;
@@ -64,7 +63,6 @@ export function sestavGeometrii(jadro: Jadro3d, rozlozeni: Rozlozeni3d) { return
 // F k vybranému, Esc zruší výběr; ťuknutí na bod = výběr a přelet, po doletu a po 10 s klidu pomalé kroužení.
 // Výpočty a shadery z webu 4a8725eb; každé volání vytváří vlastní uzávěr, výběr a panel poskytuje mapa.ts.
 function modul3d() {
-const HISTORIE = konstantyHistorie();
 const KROUZENI = { uhlovaRychlost: 0.022, elevaceDeg: 8, periodaElevaceS: 90, dychani: 0.04, periodaDychaniS: 60, prodlevaMs: 10000, nabehMs: 2000 };
 // dosednutí po ťuknutí: kamera se zastaví tak daleko, aby v zorném poli byl vybraný bod, jeho rodič a děti - poloměr záběru je větší
 // z poloměru viditelného podstromu a 0,75× vzdálenosti k rodiči, sevřený mezi 2 % a 30 % poloměru mapy (dřív pevných 40-140 jednotek
@@ -410,8 +408,6 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		posluchace.push({ cil, typ, fn: fn as EventListener, volby });
 		j.registruj(cil, typ, fn as EventListener, volby);
 	}
-	let historieFit = true, posledniAuto = -Infinity;
- let autoLet: { od: number; cil: number; start: number; stred: number[]; odStred: number[] } | null = null;
 	let zniceno = false, idSnimku = 0, casovacStartu: number | null = null;
 	let { pocet, rodic, typ, vaha, jmeno, cesta, hloubka, potomci } = j;
 	const platnoGl = j.platno3d, platnoP = j.popisky3d, pctx = platnoP.getContext('2d')!;
@@ -545,9 +541,9 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 			if (rozlozeni.otoceno !== j.otoceno || rozlozeni.natazeni !== j.natazeni) {
 				// selhání sestavení po otočení musí přepnout do 2D jako při zapnutí a obnově, jinak by 3D zamrzlo nad prázdnými programy 
 				try { prepocitejRozlozeni(); } catch (chyba: unknown) { podporovano = false; duvodNepodpory = texty.selhalWebgl + (chyba as Error).message; j.vypadek3d(duvodNepodpory); return; }
-				const zaber = vychoziZaber(); kam = zaber.kam; cil = zaber.cil; nahoru = [0, 1, 0]; let_ = null!; kotvaKrouzeni = null!;
+				const zaber = vychoziZaber(!!let_?.zachovejCil || !!j.historie); kam = zaber.kam; cil = zaber.cil; nahoru = [0, 1, 0]; let_ = null!; kotvaKrouzeni = null!;
 			}
-			const zaber = vychoziZaber();
+			const zaber = vychoziZaber(!!let_?.zachovejCil || !!j.historie);
 			dZakladni = zaber.d;
 			// Celek letí k výchozímu záběru: po změně velikosti míří na nový a konec sedí přesně na něj .
 			// Bezpečná vzdálenost jen přibere kouli kolem nového cíle. Rozdíl mezi zobrazeným stavem a novou interpolací
@@ -729,71 +725,6 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		cekajiciKamera = null; let_ = null!; kotvaKrouzeni = null!;
 		vstup(); pozadujSnimek();
 	}
- function zacniHistorii() { historieFit = true; posledniAuto = -Infinity; autoLet = null; let_ = null!; spinave = true; pozadujSnimek(); }
- function zrusAutoHistorie() { autoLet = null; spinave = true; }
- function dokonceniHistorie() {
-  if (!rozlozeni) return;
-  const z = vychoziZaber(); kam = z.kam; cil = z.cil; nahoru = [0, 1, 0]; dZakladni = z.d;
-  let_ = null!; autoLet = null; kotvaKrouzeni = null!; posledniVstup = okno.performance.now(); naplanujKlid();
- }
- function obalHistorie(jenOdhalene: boolean): ObalHistorie {
-  spocitejMatice();
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (let i = 0; i < pocet; i++) {
-   if (viditelnaKotva(i) !== i || jenOdhalene && !j.uzelVHistorii?.(i)) continue;
-   const p = promitniBod(...poziceUzlu(i) as [number, number, number]);
-   if (!p || p[2] <= 0) return { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity };
-   x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]);
-  }
-  return { x0, y0, x1, y1 };
- }
- function automatikaHistorie(cas: number, zajistit = true) {
-  if (!j.historie || j.historieRucni || !rozlozeni) return;
-  const obal = obalHistorie(true), mimo = obal.x0 < 0 || obal.y0 < 0 || obal.x1 > sirka || obal.y1 > vyska;
-  if (historieFit || mimo || !autoLet && cas - posledniAuto >= HISTORIE.intervalMs && uOkrajeHistorie(obalHistorie(true), sirka, vyska)) {
-   const smer = jednotkovy(sub(kam, cil)), z = zaberNaVsechnyBody(smer, nahoru, PODIL_ZABERU), predKam = kam, predCil = cil;
-   cil = z.cil; kam = add(cil, nasob(smer, z.d));
-   const cely = obalHistorie(false);
-   const mezZoomu = cilHistorie({ viditelny: { x0: 0, y0: 0, x1: 0, y1: 0 }, cely, sirka, vyska, celek: { x: sirka / 2, y: vyska / 2, k: 1 }, maximum: z.d / Math.max(2, rozlozeni.R * 0.01), rucni: !!j.historieRucni, konec: false, spustit: true });
-   const f = nasob(smer, -1), bok = jednotkovy(kriz(f, nahoru)), n = kriz(bok, f);
-   const ty = Math.tan(ZORNY_UHEL / 2), tx = ty * sirka / Math.max(1, vyska);
-   const body: { x: number; y: number; z: number }[] = [];
-   let minimum = Math.max(2, rozlozeni.R * 0.01, z.d / (mezZoomu?.k ?? 1));
-   for (let i = 0; i < pocet; i++) if (viditelnaKotva(i) === i && j.uzelVHistorii?.(i)) {
-    const rel = sub(poziceUzlu(i), z.cil), hloubka = skalar(rel, f);
-    body.push({ x: skalar(rel, bok), y: skalar(rel, n), z: hloubka }); minimum = Math.max(minimum, 1 - hloubka);
-   }
-   // Posun cíle je průnik přípustných středů perspektivních frust, sevřený rámem Celku.
-   const stredPri = (d: number) => {
-    let x0 = -tx * (z.d - d), x1 = -x0, y0 = -ty * (z.d - d), y1 = -y0;
-    for (const bod of body) {
-     const w = tx * (d + bod.z) * HISTORIE.podil, h = ty * (d + bod.z) * HISTORIE.podil;
-     x0 = Math.max(x0, bod.x - w); x1 = Math.min(x1, bod.x + w);
-     y0 = Math.max(y0, bod.y - h); y1 = Math.min(y1, bod.y + h);
-    }
-    return { vejde: x0 <= x1 && y0 <= y1, stred: add(z.cil, add(nasob(bok, (x0 + x1) / 2), nasob(n, (y0 + y1) / 2))) };
-   };
-   let dole = Math.min(minimum, z.d), nahore = z.d;
-   for (let krok = 0; krok < 24; krok++) {
-    const d = (dole + nahore) / 2;
-    if (stredPri(d).vejde) nahore = d; else dole = d;
-   }
-   const d = nahore, pokus = stredPri(d), stred = pokus.vejde ? pokus.stred : z.cil;
-   kam = predKam; cil = predCil;
-   if (historieFit || mimo) { cil = stred; kam = add(cil, nasob(smer, d)); autoLet = null; kotvaKrouzeni = null!; }
-   else if (d > vzdalenost() || delka(sub(stred, cil)) > 0.01) autoLet = { od: vzdalenost(), cil: d, start: cas, stred, odStred: cil.slice() };
-   historieFit = false; posledniAuto = cas;
-  }
-  if (autoLet) {
-   const t = hladceKubicky(Math.min(1, (cas - autoLet.start) / HISTORIE.letMs)), smer = jednotkovy(sub(kam, cil));
-   cil = add(autoLet.odStred, nasob(sub(autoLet.stred, autoLet.odStred), t)); kam = add(cil, nasob(smer, autoLet.od + (autoLet.cil - autoLet.od) * t)); kotvaKrouzeni = null!;
-   if (t >= 1) autoLet = null;
-  }
-  if (zajistit) {
-   const obal = obalHistorie(true);
-   if (obal.x0 < 0 || obal.y0 < 0 || obal.x1 > sirka || obal.y1 > vyska) { historieFit = true; automatikaHistorie(cas, false); }
-  }
- }
 	function vzdalenost() { return delka(sub(kam, cil)); }
 	function omezVzdalenost(d: number) {
      let maxR = rozlozeni.R;
@@ -803,17 +734,17 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
     }
 	// úvodní záběr: zepředu (osa z, bez elevace), takže se mapa promítá jako 2D neuron; kamera v nejmenší vzdálenosti, při níž obal
 	// všech bodů zabere PODIL_ZABERU užší strany, cíl ve středu obalu (na šířku i na výšku stejně, orientaci už nese 2D rozložení)
-	function vychoziZaber() {
+	function vychoziZaber(bezHistorie = false) {
 		const smer = [0, 0, 1];
-		const z = zaberNaVsechnyBody(smer, [0, 1, 0], PODIL_ZABERU);
+		const z = zaberNaVsechnyBody(smer, [0, 1, 0], PODIL_ZABERU, bezHistorie);
 		return { kam: add(z.cil, nasob(smer, z.d)), cil: z.cil, d: z.d };
 	}
 	// cíl ve středu obalu bodů kolmo na směr pohledu a nejmenší vzdálenost kamery od něj, při níž všechny body leží uvnitř podílu zorného pole
-	function zaberNaVsechnyBody(smer: number[], nahoruV: number[], podil: number) {
+	function zaberNaVsechnyBody(smer: number[], nahoruV: number[], podil: number, bezHistorie = false) {
 		const f = nasob(jednotkovy(smer), -1), bok = jednotkovy(kriz(f, nahoruV)), n = kriz(bok, f);
 		const ty = Math.tan(ZORNY_UHEL / 2) * podil, tx = ty * sirka / Math.max(1, vyska), p = Array.from(rozlozeni.poz);
         pripravTagy();
-        for (const index of j.viditelneTagy?.().uzly ?? []) { const bod = bodyTagu[index]; p.push(bod.x, bod.y, bod.z); }
+        for (const index of j.viditelneTagy?.(bezHistorie).uzly ?? []) { const bod = bodyTagu[index]; p.push(bod.x, bod.y, bod.z); }
         const pocetBodu = p.length / 3;
 		let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
 		for (let i = 0; i < pocetBodu; i++) {
@@ -897,7 +828,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 			cil = zbyva ? add(s.cil, nasob(n.cil, zbyva)) : s.cil;
 			kam = add(cil, nasob(smer, zbyva ? s.d + n.d * zbyva : s.d));
 			l.t = t;
-			if (t >= 1) { const z = vychoziZaber(); kam = z.kam; cil = z.cil; nahoru = [0, 1, 0]; kotvaKrouzeni = null!; }
+			if (t >= 1) { const z = l.zachovejCil ? { kam: l.doKam, cil: l.doCile } : vychoziZaber(); kam = z.kam; cil = z.cil; nahoru = [0, 1, 0]; kotvaKrouzeni = null!; }
 		} else {
 			kam = add(let_.odKam, nasob(sub(let_.doKam, let_.odKam), k));
 			cil = add(let_.odCile, nasob(sub(let_.doCile, let_.odCile), k));
@@ -958,14 +889,14 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		const trvani = sevri(PRELET.minMs + PRELET.msNaJednotku * cesta_, PRELET.minMs, PRELET.maxMs);
 		zacniPrelet(doKam, p, trvani, () => { kotvaKrouzeni = null!; posledniVstup = okno.performance.now() - KROUZENI.prodlevaMs - 1; naplanujKlid(); pozadujSnimek(); });
 	}
-	function celek() {
+	function celek(zachovejCil = false) {
 		if (!rozlozeni) return;
 		const z = vychoziZaber(), orientace = orientaceKamery(sub(kam, cil), nahoru);
 		let bezpecnaD = Math.max(vzdalenost(), z.d);
 		// Při změně orientace zůstane oko vně koule obalující mapu pro oba konce pohybujícího se cíle.
 		if (orientace.uhel >= 1e-3) for (let i = 0; i < pocet; i++) bezpecnaD = Math.max(bezpecnaD, delka(sub(poziceUzlu(i), cil)) * 1.08, delka(sub(poziceUzlu(i), z.cil)) * 1.08);
 		zacniPrelet(z.kam, z.cil, DOBA_PRELETU_CELEK, () => naplanujKlid());
-		Object.assign(let_, { orientace, odD: vzdalenost(), doD: z.d, bezpecnaD, konecPuvodni: let_.start + DOBA_PRELETU_CELEK,
+		Object.assign(let_, { zachovejCil, orientace, odD: vzdalenost(), doD: z.d, bezpecnaD, konecPuvodni: let_.start + DOBA_PRELETU_CELEK,
 			lokalniNahoru: otocKolem(nahoru, orientace.osa, -orientace.uhel) });
 	}
 	function letNa(i: number) { if (!rozlozeni) return; preletKUzlu(i); }
@@ -982,6 +913,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 	// klidové kroužení: po prodlevě pomalá orbita kolem cíle s náběhem, kýváním elevace a dýcháním vzdálenosti
 	function krokKrouzeni(cas: number, dt: number) {
 		const klid = cas - posledniVstup;
+		if (j.historie) { kotvaKrouzeni = null!; return false; }
 		if (!krouzeniZapnute || klid <= KROUZENI.prodlevaMs) return false;
 		const nabeh = Math.min(1, (klid - KROUZENI.prodlevaMs) / KROUZENI.nabehMs);
 		if (!kotvaKrouzeni) { kotvaKrouzeni = sfericke(sub(kam, cil)); casKrouzeni = 0; }
@@ -1287,7 +1219,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		if (let_) { krokPreletu(cas); dalsi = true; }
 		else if (krokLetuKlavesami(dt)) dalsi = true;
 		else if (krokKrouzeni(cas, dt)) dalsi = true;
-		if (j.historie) { automatikaHistorie(cas); spinave = true; }
+		if (j.historie) { spinave = true; }
 		sledujLod(cas);
 		posledniCas = cas; vstupOd = Infinity;
 		if (ztracen || !gl) { konecSnimku = okno.performance.now(); if (dalsi) pozadujSnimek(); return; }
@@ -1480,7 +1412,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		if (j.jePozastaveno()) { pozastav(); return; }
 		if (!rozlozeni) { if (casovacStartu === null) zapni(); return; }
 		const [w, h] = j.rozmery();
-		if (w !== sirka || h !== vyska) { if (j.historie) historieFit = true; zrusGesto(); stisknute.clear(); shift = false; }
+		if (w !== sirka || h !== vyska) { zrusGesto(); stisknute.clear(); shift = false; }
 		zmenVelikost(); j.aktualizujCelek?.(); posledniCas = 0; naplanujKlid(); pozadujSnimek();
 	}
 	function destroy() {
@@ -1513,7 +1445,6 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 	return {
 		get podporovano() { return podporovano; }, get duvodNepodpory() { return duvodNepodpory; }, get aktivni() { return aktivni; },
 		jeCelek: () => !!rozlozeni && vzdalenost() >= dZakladni * 0.99, detailZmeniZaber,
-		zacniHistorii, zrusAutoHistorie, dokonceniHistorie,
 		stavKamery, obnovKameru, zapni, vypni, destroy, pozastav, obnovVelikost, zneplatni, zmenData, letNa, celek, pozadujSnimek, zmenVelikost, nastavKrouzeni, get krouzeni() { return krouzeniZapnute; },
 		// Diagnostika patří instanci, bez vazby na hash celého okna.
 		ladeni: {
@@ -1526,6 +1457,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 			get popisky() { return [...zasahyPopisku].map(([id, o]) => ({ id, ...o })); }, get popiskyVyberu() { return [...zasahyPopiskuVyberu].map(([id, o]) => ({ id, ...o })); },
 			get zavislosti() { return { ...pocetZavislosti, pary: vybraneParyVazeb, prepocet: prepocetVazeb, prepocetMs: prepocetVazebMs }; }, get impulzu() { return impulzy.length; }, get skrytych() { let n = 0; if (skryty) for (let i = 0; i < pocet; i++) n += skryty[i]; return n; },
 			promitni, zasah, poziceUzlu: (i: number) => rozlozeni ? poziceUzlu(i) : null, polomerSveta: (i: number) => rozlozeni ? rozlozeni.polomerSveta[i] : 0,
+			nastavKrouzeni,
 			nastavKlid(ms: number) { posledniVstup = okno.performance.now() - ms; kotvaKrouzeni = null!; naplanujKlid(); pozadujSnimek(); },
 			ztratKontext() { const ext = gl && gl.getExtension('WEBGL_lose_context'); if (!ext) return false; ext.loseContext(); return true; },
 			get dpr() { return dpr; }, get rozmer() { return [sirka, vyska]; },

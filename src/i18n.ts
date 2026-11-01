@@ -47,5 +47,5 @@ export function nazvyPalet(): string[] { return KLICE_PALET.map(klic => t(klic))
 export const TEXTY_MAPY_EN: TextyMapy = vychoziTextyMapy('en');
 export function textyMapy(): TextyMapy { return TEXTY_MAPY_EN; }
 
-export const TEXTY_HISTORIE_EN = vychoziTextyHistorie();
+export const TEXTY_HISTORIE_EN = vychoziTextyHistorie('en');
 export function textyHistorie(): TextyHistorie { return TEXTY_HISTORIE_EN; }

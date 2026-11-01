@@ -113,13 +113,17 @@ export function vychoziTextyMapy(locale = 'en'): TextyMapy {
 export interface TextyHistorie {
 	historie: string;
 	historieStop: string;
+ historieRychlostPopis: string;
+ historieRychlost(rychlost: number, zbyva: number): string;
 	historieVarovani: string;
 	historieStitek(cas: number, pocet: number): string;
 }
-export function vychoziTextyHistorie(): TextyHistorie {
+export function vychoziTextyHistorie(jazyk = 'en'): TextyHistorie {
  return {
   historie: 'Play vault history (Space pauses)',
   historieStop: 'Stop vault history',
+  historieRychlostPopis: 'History playback speed in files per second',
+  historieRychlost: (rychlost, zbyva) => `${new Intl.NumberFormat(jazyk, { maximumSignificantDigits: 2 }).format(rychlost)} files/s · ~${new Intl.NumberFormat(jazyk).format(zbyva)} s left`,
   historieVarovani: 'Most files share the same creation day. These dates may not reflect the actual vault history.',
   historieStitek: (cas, pocet) => `${new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(cas)} · ${new Intl.NumberFormat('en').format(pocet)} ${pocet === 1 ? 'file' : 'files'}`,
  };

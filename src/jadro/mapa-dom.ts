@@ -35,7 +35,11 @@ export function postavDom(dokument: Document, kontejner: HTMLElement, t: TextyMa
 			]),
 			tlacitko('celek', t.celek, { title: t.celekTitulek }),
 			tlacitko('nastaveni-tlacitko', t.nastaveni, { 'aria-expanded': 'false', 'aria-controls': idNastaveni }),
-			...(historie ? [tlacitko('historie', '', { title: historie.historie, 'aria-label': historie.historie, 'aria-pressed': 'false', hidden: true })] : []),
+			...(historie ? [tlacitko('historie', '', { title: historie.historie, 'aria-label': historie.historie, 'aria-pressed': 'false', hidden: true }),
+    el('label', { klic: 'historie-ovladani', class: 'historie-ovladani', hidden: true }, [
+     el('input', { klic: 'historie-rychlost', type: 'range', min: '0', max: '1', step: 'any', 'aria-label': historie.historieRychlostPopis }),
+     el('span', { klic: 'historie-rychlost-popis' }),
+    ])] : []),
 		]),
 		el('aside', { klic: 'nastaveni', class: 'nastaveni', id: idNastaveni, hidden: true }, [
 			// Dostupnost 3D podle WebGL řídí jádro; přepínač musí zůstat viditelný i s vysvětlením nedostupnosti.

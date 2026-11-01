@@ -1,5 +1,5 @@
 import { vytvorCacheAgregace, vytvorCachePrahu, nactiHustotu, pripravPary2d, type HustotaVazeb } from './zavislosti.ts';
-import { konstantyHistorie, pripravHistorii, odhaleno, alfaVzniku, cilHistorie, uOkrajeHistorie, diagnostikaVzniku, type CasovaOsa, type ObalHistorie } from './historie.ts';
+import { konstantyHistorie, pripravHistorii, odhaleno, alfaRealne, posunHistorii, nactiRychlost, polohaRychlosti, rychlostZPolohy, nasobicRychlosti, zbyvaHistorie, diagnostikaVzniku, type CasovaOsa, type ObalHistorie } from './historie.ts';
 import { barvaTagu, svetlaBarvaTagu, vytvorKresleniTagu, rozlozTagy2d, viditelnostTagu, shodaTagu, type BodTagu, type TagNaPlatne } from './tagy.ts';
 import type { TagMapy } from '../adapter.ts';
 import { vytvorPrvek } from '../dom-prvky.ts';
@@ -128,7 +128,7 @@ const ITERACI_RELAXACE = 80;
 const MIN_OBLOUK = [0, 0.3, 0.08, 0.03, 0.02];  // nejmenší oblouk složky podle hloubky (rad), ať malé větve nezmizí vedle velkých
 const PERSPEKTIVA = 0.3;       // měřítko podle z: 1/(1 - z*P); blízké (z=1) 1,43×, vzdálené (z=-1) 0,77×
 const ROZPTYL_Z = [0, 0.6, 0.4, 0.3, 0.22, 0.16, 0.12, 0.1, 0.08, 0.06];
-const KLIC = { paleta: 'mozek.paleta', sbalene: 'mozek.sbalene', zavislosti: 'mozek.zavislosti', hloubka: 'mozek.hloubka', pohled: 'mozek.pohled', krouzeni: 'mozek.krouzeni', ostatni: 'mozek.ostatni' };
+const KLIC = { paleta: 'mozek.paleta', sbalene: 'mozek.sbalene', zavislosti: 'mozek.zavislosti', hloubka: 'mozek.hloubka', pohled: 'mozek.pohled', krouzeni: 'mozek.krouzeni', ostatni: 'mozek.ostatni', rychlostHistorie: 'mozek.rychlostHistorie' };
 const PALETY = [
 	{ barvy: ['#4df3ff', '#7cff6b', '#ff6bd6', '#ffd166', '#8c7bff', '#ff8a5b', '#5bffc2', '#ff5e7e'], vazba: '#dff6ff', ven: '#ffe9a8', dovnitr: '#9fe7ff', soubor: '#cfd8ff' },
 	{ barvy: ['#ff2bd6', '#00f0ff', '#b6ff00', '#ff9f1c', '#8d6bff', '#00ff9c', '#ff4d6d', '#ffe600'], vazba: '#f3e6ff', ven: '#fff3a0', dovnitr: '#b4f0ff', soubor: '#e4d6ff' },
@@ -137,14 +137,12 @@ const PALETY = [
 // sprity bodů podle úrovně rozostření 0 (blízko, ostré jádro) až 3 (daleko, měkké): zastávky gradientu a síla jádra
 const JADRO_SPRITU = [[0.2, 0.36, 0.64, 1], [0.12, 0.3, 0.6, 0.85], [0.06, 0.26, 0.62, 0.65], [0.02, 0.2, 0.66, 0.5]];
 
-let historie: { osa: CasovaOsa; cas: number; posledni: number; pauza: boolean; rucni: boolean; stav: StavPohledu | null } | null = null;
-let varovaniHistorie = false, rychlostHistorie = 1, historieFit = true, posledniAuto = -Infinity;
-let autoLet: { od: Pohled; cil: Pohled; start: number } | null = null;
+let historie: { osa: CasovaOsa; narozeni: Float64Array; rychlost: number; cas: number; posledni: number; pauza: boolean; rucni: boolean; stav: StavPohledu | null } | null = null;
+let varovaniHistorie = false, rychlostHistorie = 1;
 let historiePripravaMs = 0, posledniSnimekHistorieMs = 0, posledniOdhaleno = -1, snimku = 0;
 
 const dokument = kontejner.ownerDocument, okno = dokument.defaultView as Window & typeof window;
 const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'));
-const HISTORIE = konstantyHistorie();
 const casVzniku = performance.now();
 const texty: TextyMapy = { ...vychoziTextyMapy(), ...volby.texty };
 const textyAnimace: TextyHistorie = { ...vychoziTextyHistorie(), ...volby.textyHistorie };
@@ -331,7 +329,7 @@ function pripravTagy(tags: TagMapy[]) {
  jmeno.length = pocet; cesta.length = pocet;
  for (const tag of tagy) { jmeno.push(tag.name); cesta.push('\0tag:' + tag.key); }
 }
-function viditelneTagy() { if (historie) return { uzly: [], cary: [] }; if (typeof tagy === 'undefined' || !tagy.length) return { uzly: [], cary: [] }; return viditelnostTagu(tagy, tagLinks, allTags, vybrany >= 0 && vybrany < pocet && typ[vybrany] === 1 ? vybrany : -1, vybrany >= pocet ? vybrany - pocet : -1); }
+function viditelneTagy(bezHistorie = false) { if (historie && !bezHistorie) return { uzly: [], cary: [] }; if (typeof tagy === 'undefined' || !tagy.length) return { uzly: [], cary: [] }; return viditelnostTagu(tagy, tagLinks, allTags, vybrany >= 0 && vybrany < pocet && typ[vybrany] === 1 ? vybrany : -1, vybrany >= pocet ? vybrany - pocet : -1); }
 function prepocitejTagy() {
  if (typeof tagNaObrazovku === 'function') (tagNaObrazovku as ProjekceTagu).index = undefined;
  if (typeof tagy === 'undefined') return;
@@ -748,7 +746,6 @@ function zmenVelikost() {
 	if (bezPlochy) { sirka = novaSirka; vyska = novaVyska; return; }
 	if (pozastaveno) return;   // list skrytý podle hostitele: rozměr se převezme až při zviditelnění (nastavViditelnost)
 	if (novyDpr === dpr && novaSirka === sirka && novaVyska === vyska) return;   // ResizeObserver hlásí i stejný rozměr; nastavení width by smazalo plátno
-	if (historie) historieFit = true;
 	dpr = novyDpr; sirka = novaSirka; vyska = novaVyska; plochaPohledu = [sirka, vyska];
 	if (!plochaPredKlavesnici) zapamatujOkno();   // plocha bez klávesnice: k ní se měří pokles okna 
 	for (const c of [platno, statika, vrstvaHierarchie]) { c.width = Math.round(sirka * dpr); c.height = Math.round(vyska * dpr); }
@@ -1450,11 +1447,11 @@ function kresliPopiskyVyberu(c: CanvasRenderingContext2D, uzly: Viditelny[]) {
 }
 
 function uzelVHistorii(i: number): boolean { return !historie || i < pocet && historie.osa.poradi[i] < odhaleno(historie.osa, historie.cas); }
-function alfaHistorie(i: number): number { return historie ? alfaVzniku(historie.osa, i, historie.cas, HISTORIE.nabehMs) : 1; }
-// Všechny uživatelské změny pohledu končí tady; přelety automatiky sem nevstupují.
-function rucniHistorie() { if (!historie) return; historie.rucni = true; autoLet = null; pohled3d?.zrusAutoHistorie(); }
+function alfaHistorie(i: number): number { return historie ? alfaRealne(historie.osa, historie.narozeni, i, performance.now()) : 1; }
+// Ruční režim zůstává součástí diagnostiky přehrávání.
+function rucniHistorie() { if (!historie) return; historie.rucni = true; }
 function prepniHistorii() {
- if (historie) { ukonciHistorii(false); return; }
+ if (historie) { ukonciHistorii(); return; }
  const cerstvyVznik = volby.nactiVznik ? volby.nactiVznik() : zdrojovaData.vznik;
  if (!cerstvyVznik || !fitHotov) return;
  const ulozeny = stavPohledu(), zacatek = performance.now();
@@ -1464,42 +1461,48 @@ function prepniHistorii() {
  const osa = pripravHistorii(uzly, vznik);
  historiePripravaMs = performance.now() - zacatek;
  if (!osa.soubory.length) return;
- historie = { osa, cas: 0, posledni: performance.now(), pauza: false, rucni: false, stav: ulozeny };
+ let_ = null;
+ if (pohled3dAktivni) pohled3d!.celek(true); else celek2d();
+ const ted = performance.now(), narozeni = new Float64Array(osa.soubory.length).fill(Infinity); narozeni[0] = ted;
+ const rychlost = nactiRychlost(nacti(KLIC.rychlostHistorie), osa.soubory.length);
+ historie = { osa, narozeni, rychlost, cas: 0, posledni: ted, pauza: false, rucni: false, stav: ulozeny };
+ (prvek('historie-rychlost') as HTMLInputElement).value = String(polohaRychlosti(rychlost, osa.soubory.length));
+ prvek('historie-ovladani').hidden = osa.soubory.length <= 1;
+ aktualizujRychlost();
  if (!varovaniHistorie && diagnostikaVzniku(vznik, Array.from(typ)).podilNejcastejsihoDne > 0.5) { varovaniHistorie = true; volby.upozorni?.(textyAnimace.historieVarovani); }
- let_ = null; autoLet = null; historieFit = true; posledniAuto = -Infinity; posledniOdhaleno = -1;
- pohled3d?.zacniHistorii();
+ posledniOdhaleno = -1;
  const tlacitko = prvek('historie'); tlacitko.title = textyAnimace.historieStop; tlacitko.setAttribute('aria-label', textyAnimace.historieStop); tlacitko.setAttribute('aria-pressed', 'true');
  prvek('historie-stitek').hidden = false;
  zneplatniStatiku();
 }
-function ukonciHistorii(dobehlo: boolean) {
+function ukonciHistorii() {
  if (!historie) return;
- const automaticky = !historie.rucni;
- historie = null; autoLet = null; let_ = null;
+ historie = null;
  const tlacitko = prvek('historie'); tlacitko.title = textyAnimace.historie; tlacitko.setAttribute('aria-label', textyAnimace.historie); tlacitko.setAttribute('aria-pressed', 'false');
  prvek('historie-stitek').hidden = true;
- if (dobehlo && automaticky) {
-  if (pohled3dAktivni) pohled3d!.dokonceniHistorie(); else prizpusobPohled();
- }
- pohled3d?.zrusAutoHistorie();
+ prvek('historie-ovladani').hidden = true;
  zneplatniStatiku();
+}
+function aktualizujRychlost() {
+ if (!historie) return;
+ prvek('historie-rychlost-popis').textContent = textyAnimace.historieRychlost(historie.rychlost, zbyvaHistorie(historie.osa, historie.cas, historie.rychlost));
 }
 function krokHistorie(cas: number): boolean {
  if (!historie) return false;
  const h = historie;
- if (!h.pauza) h.cas += Math.max(0, cas - h.posledni) * rychlostHistorie;
- h.posledni = cas;
+ posunHistorii(h, h.osa, cas, nasobicRychlosti(h.rychlost, h.osa.soubory.length) * rychlostHistorie);
+ aktualizujRychlost();
  const n = odhaleno(h.osa, h.cas), soubor = h.osa.soubory[n - 1];
  if (n !== posledniOdhaleno) { posledniOdhaleno = n; statikaSpinava = true; }
  prvek('historie-stitek').textContent = textyAnimace.historieStitek(h.osa.vznik[soubor]!.cas, n);
- if (h.cas >= h.osa.trvani) { ukonciHistorii(true); return false; }
- return !h.pauza;
+ if (h.cas >= h.osa.trvani) { ukonciHistorii(); return false; }
+ return !h.pauza || cas < h.narozeni[n - 1] + konstantyHistorie().nabehMs;
 }
 function bodyZaberuHistorie(jenOdhalene: boolean) {
  const body: { x: number; y: number; s: number; r: number }[] = [];
  const projdi = (i: number, alfa: number) => {
   // Stejná viditelnost jako Celek (prizpusobPohled, VIDITELNE_OD 0,3): slabší bod Celek do okraje nepočítá a může ležet
-  // i za hranou plochy, takže záběr přehrávání ani měřidlo „uvnitř plochy" ho nesmí držet. Literál kvůli b10-k2.test.ts (vm).
+  // i za hranou plochy, takže záběr přehrávání ani měřidlo „uvnitř plochy" ho nesmí držet.
   if (alfa < 0.3 || jenOdhalene && !uzelVHistorii(i)) return;
   const s = meritkoZ(i), [x, y] = naObrazovku(px[i], py[i], s);
   body.push({ x, y, s, r: polomerBodu(i) * s });
@@ -1521,62 +1524,6 @@ function obalHistorie(jenOdhalene: boolean): ObalHistorie {
  }
  return { x0, y0, x1, y1 };
 }
-function zaberHistorie2d(celek: Pohled, maximum: number): Pohled {
- const pred = pohled;
- const priZoomu = (k: number) => {
-  const pomer = k / celek.k;
-  const zaklad = { k, x: sirka / 2 + (celek.x - sirka / 2) * pomer, y: vyska / 2 + (celek.y - vyska / 2) * pomer };
-  pohled = zaklad;
-  const body = bodyZaberuHistorie(true), okrajX = 0, okrajY = 0;
-  let x0 = -sirka * (pomer - 1) / 2, x1 = -x0, y0 = -vyska * (pomer - 1) / 2, y1 = -y0;
-  let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity, soucetS = 0;
-  for (const bod of body) {
-   bx0 = Math.min(bx0, bod.x - bod.r); bx1 = Math.max(bx1, bod.x + bod.r);
-   by0 = Math.min(by0, bod.y - bod.r); by1 = Math.max(by1, bod.y + bod.r); soucetS += bod.s;
-   x0 = Math.max(x0, (okrajX + bod.r - bod.x) / bod.s); x1 = Math.min(x1, (sirka - okrajX - bod.r - bod.x) / bod.s);
-   y0 = Math.max(y0, (okrajY + bod.r - bod.y) / bod.s); y1 = Math.min(y1, (vyska - okrajY - bod.r - bod.y) / bod.s);
-  }
-  const s = soucetS / Math.max(1, body.length);
-  const dx = Math.max(x0, Math.min(x1, (sirka / 2 - (bx0 + bx1) / 2) / s));
-  const dy = Math.max(y0, Math.min(y1, (vyska / 2 - (by0 + by1) / 2) / s));
-  return { vejde: x0 <= x1 && y0 <= y1, pohled: { k, x: zaklad.x + dx, y: zaklad.y + dy } };
- };
- let dole = celek.k, nahore = maximum, cil = { ...celek };
- for (let krok = 0; krok < 24; krok++) {
-  const k = (dole + nahore) / 2, pokus = priZoomu(k);
-  if (pokus.vejde) { dole = k; cil = pokus.pohled; } else nahore = k;
- }
- pohled = pred;
- return cil;
-}
-function automatikaHistorie(cas: number, zajistit = true) {
- if (!historie || historie.rucni) return;
- const obal = obalHistorie(true), mimo = obal.x0 < 0 || obal.y0 < 0 || obal.x1 > sirka || obal.y1 > vyska;
- if (historieFit || mimo || !autoLet && cas - posledniAuto >= HISTORIE.intervalMs && uOkrajeHistorie(obalHistorie(true), sirka, vyska)) {
-  const pred = pohled, fitPred = kFit, obrazPred = fitObrazovka;
-  prizpusobPohled();
-  const celek = { ...pohled }, cely = obalHistorie(false), viditelny = obalHistorie(true);
-  const odhad = cilHistorie({ viditelny, cely, sirka, vyska, celek, maximum: kFit * 6000, rucni: historie.rucni, konec: false, spustit: true });
-  const cil = odhad && zaberHistorie2d(celek, odhad.k);
-  pohled = pred; kFit = fitPred; fitObrazovka = obrazPred;
-  if (cil) {
-   if (historieFit || mimo) { pohled = cil; autoLet = null; statikaSpinava = true; }
-   else if (cil.k < pohled.k || Math.abs(cil.x - pohled.x) > 0.1 || Math.abs(cil.y - pohled.y) > 0.1) autoLet = { od: { ...pohled }, cil, start: cas };
-  }
-  historieFit = false; posledniAuto = cas;
- }
- if (autoLet) {
-  const t = hladce(Math.min(1, (cas - autoLet.start) / HISTORIE.letMs)), { od, cil } = autoLet;
-  statikaSpinava = true;
-  pohled = { x: od.x + (cil.x - od.x) * t, y: od.y + (cil.y - od.y) * t, k: Math.exp(Math.log(od.k) + Math.log(cil.k / od.k) * t) };
-  if (t >= 1) autoLet = null;
- }
- if (zajistit) {
-  const obal = obalHistorie(true);
-  if (obal.x0 < 0 || obal.y0 < 0 || obal.x1 > sirka || obal.y1 > vyska) { historieFit = true; automatikaHistorie(cas, false); }
- }
-}
-
 // --- animační smyčka (běží jen když se něco hýbe) ---
 // jediné místo, kde se žádá snímek: zničená nebo pozastavená instance (nulová plocha, skrytý list) nic neplánuje
 function naplanujSnimek() {
@@ -1623,7 +1570,6 @@ function snimek(cas: number) {
 	if (pohled3dAktivni) { smyckaBezi = false; return; }
 	const zacatekSnimku = performance.now();
 	let dalsi = krokHistorie(cas);
-	if (historie) automatikaHistorie(cas);
 	if (let_) { dalsi = krokLetu(cas) || dalsi; }
 	if (statikaSpinava) kresliStatiku();
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2207,7 +2153,7 @@ function nastavPohled(rezim: string, ulozit = true, centruj = true) {
 	if (tri && !pohled3dAktivni) { zrusSnimek(); let_ = null; pohled3dAktivni = true; koren.classList.add('pohled-3d'); pohled3d!.zapni(); }
 	else if (!tri && pohled3dAktivni) { pohled3dAktivni = false; pohled3d!.vypni(); koren.classList.remove('pohled-3d'); prevezmiRozmer(); if (centruj && vybrany >= 0 && !pozastaveno) letNa(vybrany, true); statikaSpinava = true; pozadujSnimek(); }
 	// skutečný stav až po zapnutí: zapni() může synchronně selhat a přes vypadek3d přepnout zpět do 2D
-	if (typeof historie !== 'undefined' && historie) { historieFit = true; pohled3d?.zacniHistorii(); }
+
 	const ted = pohled3dAktivni;
 	prvek('pohled-2d').setAttribute('aria-pressed', String(!ted));
 	prvek('pohled-3d').setAttribute('aria-pressed', String(ted));
@@ -2251,7 +2197,7 @@ function nastavOstatni(zapnout: boolean) {
 // přestavba nad zdrojovaData ve stejné instanci (Ostatní soubory, nastavData): strom, rozložení, barvy, orientace;
 // výběr se dohledá podle cesty, pohled (posun, měřítko) a volby zůstávají
 function prestavStruktury() {
- ukonciHistorii(false);
+ ukonciHistorii();
  klicCelku = '';
 	const vybranaCesta = vybrany >= 0 ? cesta[vybrany] : null;
 	let_ = null;
@@ -2304,8 +2250,19 @@ function napojObsluhy() {
 	try {
 		napojOvladani();
 	naslouchej(prvek('historie'), 'click', () => prepniHistorii());
+ naslouchej(prvek('historie-rychlost'), 'input', () => {
+  if (!historie) return;
+  krokHistorie(performance.now());
+  if (!historie) return;
+  historie.rychlost = rychlostZPolohy(Number((prvek('historie-rychlost') as HTMLInputElement).value), historie.osa.soubory.length);
+  uloz(KLIC.rychlostHistorie, historie.rychlost); aktualizujRychlost(); pozadujSnimek();
+ });
+ for (const typ of ['pointerdown', 'pointerup', 'pointermove', 'click', 'dblclick', 'wheel', 'touchstart', 'touchmove', 'touchend'] as const) {
+  naslouchej(prvek('historie-ovladani'), typ, e => e.stopPropagation());
+ }
+ naslouchej(prvek('historie-rychlost'), 'keydown', e => { if (e.code !== 'Space') e.stopPropagation(); });
 	naslouchej(koren, 'keydown', (e) => {
-  if (!historie || e.code !== 'Space' || e.repeat || (e.target !== platno && e.target !== prvek('popisky3d'))) return;
+  if (!historie || e.code !== 'Space' || e.repeat || (e.target !== platno && e.target !== prvek('popisky3d') && e.target !== prvek('historie-rychlost'))) return;
   e.preventDefault(); historie.pauza = !historie.pauza; historie.posledni = performance.now(); pozadujSnimek();
  });
 

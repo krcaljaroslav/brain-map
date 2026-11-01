@@ -51,7 +51,7 @@ Open **Settings → Community plugins → Browse**, search for **Brain Map**, in
 | Browse files and links | Click or tap a count in the selection panel, then an entry. **Back** returns to the previous node; **Clear selection** clears this history. Esc or a click outside the list closes it. |
 | Search (2D / 3D) | Type at least two characters in **Search notes**; select a result or press Enter for the first one. |
 | Return to an overview or detail | **Overview** shows the whole map. With the whole map in view and a node selected, the button turns into **Detail** and flies back to the node. Neither changes collapsed folders or the selection. |
-| Play vault history | Press the wand button in the map toolbar to watch folders and files appear in the order they were created, in 20-60 seconds depending on vault size. The view zooms out as the map grows and ends on the overview; zooming or panning yourself turns this off. Space pauses, a second click stops. The creation date comes from `created` or `date` in frontmatter, otherwise from the file's timestamps. |
+| Play vault history | Press the wand button in the map toolbar to watch folders and files appear in the order they were created, in 20-60 seconds depending on vault size. The view jumps to the overview first and stays still while the map fills in; 3D orbiting pauses for the replay. A speed slider under the wand sets files per second and shows the time left; the map remembers your choice. Space pauses, a second click stops. The creation date comes from `created` or `date` in frontmatter, otherwise from the file's timestamps. |
 | Refresh the tree | After adding, deleting, moving or renaming files, press **Refresh map** in the map's **Settings**, use the refresh icon in the map's header, or run **Brain Map: Refresh map**. Links between existing nodes update when Obsidian resolves them. |
 
 ## Settings
@@ -95,6 +95,8 @@ The same command writes geometry to `Brain-Map-diagnostika.md` at the vault root
 - 3D requires WebGL. If it is unavailable, the map stays in 2D.
 
 ## Changelog
+
+**0.2.3** - History playback has a speed slider in files per second under the wand, shown only while it plays. The camera goes straight to the overview and no longer moves during playback, and 3D orbiting pauses until it ends.
 
 **0.2.2** - Dependencies have a density option (Off / 25 / 50 / 75 / 100 %) instead of the switch, and only links with an end in view count, so zooming in shows the local links. Earlier "on" becomes 50 %. A new install opens in 3D with links off. 2D panning and zooming with links on is faster.
 

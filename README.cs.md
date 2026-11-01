@@ -51,7 +51,7 @@ Otevři **Settings → Community plugins → Browse**, vyhledej **Brain Map**, n
 | Procházení souborů a vazeb | Klikni nebo klepni na počet v panelu výběru, pak na položku. **Back** vrátí předchozí uzel, **Clear selection** tuto historii vymaže. Esc nebo klik mimo seznam ho zavře. |
 | Hledání (2D / 3D) | Do **Search notes** napiš alespoň dva znaky, vyber výsledek nebo stiskni Enter pro první shodu. |
 | Návrat na celek nebo detail | **Overview** ukáže celou mapu. Když je vidět celá mapa a uzel je vybraný, tlačítko se změní na **Detail** a přeletí zpět k uzlu. Ani jedno nemění sbalení složek ani výběr. |
-| Přehrání historie vaultu | Tlačítko s hůlkou v liště mapy přehraje, jak složky a soubory postupně vznikaly, za 20-60 sekund podle velikosti vaultu. Pohled se s rostoucí mapou oddaluje a skončí na celku; když sám přiblížíš nebo posuneš, automatika se vypne. Mezerník pozastaví, druhý klik zastaví. Datum vzniku se bere z `created` nebo `date` ve frontmatteru, jinak z časů souboru. |
+| Přehrání historie vaultu | Tlačítko s hůlkou v liště mapy přehraje, jak složky a soubory postupně vznikaly, za 20-60 sekund podle velikosti vaultu. Pohled skočí rovnou na celek a během přehrávání stojí, kroužení ve 3D se na tu dobu zastaví. Posuvník pod hůlkou nastaví rychlost v souborech za sekundu a ukáže zbývající čas, mapa si volbu pamatuje. Mezerník pozastaví, druhý klik zastaví. Datum vzniku se bere z `created` nebo `date` ve frontmatteru, jinak z časů souboru. |
 | Obnovení stromu | Po přidání, smazání, přesunu nebo přejmenování souborů stiskni **Refresh map** v panelu **Settings**, ikonu obnovení v záhlaví karty mapy nebo spusť **Brain Map: Refresh map**. Odkazy mezi existujícími uzly se aktualizují, když je Obsidian rozliší. |
 
 ## Nastavení
@@ -95,6 +95,8 @@ Stejný příkaz zapíše geometrii do `Brain-Map-diagnostika.md` v kořeni vaul
 - 3D potřebuje WebGL. Když není dostupné, mapa zůstane ve 2D.
 
 ## Changelog
+
+**0.2.3** - Přehrávání historie má pod hůlkou posuvník rychlosti v souborech za sekundu, vidět jen během přehrávání. Kamera jde rovnou na celek a během přehrávání se nehýbe, kroužení ve 3D do konce stojí.
 
 **0.2.2** - Dependencies mají místo přepínače volbu hustoty (Off / 25 / 50 / 75 / 100 %) a počítají se jen odkazy s koncem v záběru, takže po přiblížení uvidíš místní vazby. Dřívější „zapnuto“ se změní na 50 %. Nová instalace se otevře ve 3D s vypnutými vazbami. Posun a zoom ve 2D se zapnutými vazbami je rychlejší.
 

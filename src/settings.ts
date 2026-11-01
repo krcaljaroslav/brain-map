@@ -24,6 +24,7 @@ export interface NastaveniMozku {
   /** Cesty sbalených složek; při načtení do mapy se cesta, která ve vaultu není, zahodí. */
   sbalene: string[];
   pohled: '2d' | '3d';
+  rychlostHistorie?: number;
 }
 
 export const POCET_PALET = KLICE_PALET.length;
@@ -56,6 +57,7 @@ export const KLIC_MAPY = {
   pohled: 'mozek.pohled',
   krouzeni: 'mozek.krouzeni',
   ostatni: 'mozek.ostatni',
+  rychlostHistorie: 'mozek.rychlostHistorie',
 } as const;
 
 function jePoleRetezcu(hodnota: unknown): hodnota is string[] {
@@ -77,6 +79,7 @@ export function nactiNastaveni(ulozena: unknown): NastaveniMozku {
   const d = ulozena as Record<string, unknown>;
   if (typeof d.paleta === 'number' && Number.isInteger(d.paleta) && d.paleta >= 0 && d.paleta < POCET_PALET) vysledek.paleta = d.paleta;
   for (const klic of ['hloubka', 'ostatni', 'krouzeni', 'tagLinks', 'allTags'] as const) if (typeof d[klic] === 'boolean') vysledek[klic] = d[klic];
+  if (typeof d.rychlostHistorie === 'number' && Number.isFinite(d.rychlostHistorie) && d.rychlostHistorie > 0) vysledek.rychlostHistorie = d.rychlostHistorie;
   vysledek.zavislosti = nactiHustotu(d.zavislosti);
   if (jePoleRetezcu(d.vylouceneSlozky)) vysledek.vylouceneSlozky = radkyVyloucenych(d.vylouceneSlozky.join('\n'));
   if (jePoleRetezcu(d.vylouceneTagy)) vysledek.vylouceneTagy = radkyTagu(d.vylouceneTagy.join('\n'));
@@ -88,6 +91,7 @@ export function nactiNastaveni(ulozena: unknown): NastaveniMozku {
 /** Nastavení → hodnoty voleb jádra (vytvorMapu hodnoty i nastavVolby). */
 export function hodnotyMapy(n: NastaveniMozku): Record<string, string> {
   return {
+    ...(n.rychlostHistorie === undefined ? {} : { [KLIC_MAPY.rychlostHistorie]: String(n.rychlostHistorie) }),
     [KLIC_MAPY.paleta]: String(n.paleta),
     [KLIC_MAPY.sbalene]: JSON.stringify(n.sbalene),
     [KLIC_MAPY.zavislosti]: String(n.zavislosti),
@@ -121,6 +125,12 @@ export function zapisZMapy(n: NastaveniMozku, klic: string, hodnota: string | nu
     else if (hodnota === '1' || hodnota === '0') n[nazev] = hodnota === '1';
   };
   switch (klic) {
+    case KLIC_MAPY.rychlostHistorie: {
+      const rychlost = Number(hodnota);
+      if (hodnota === null) delete n.rychlostHistorie;
+      else if (Number.isFinite(rychlost) && rychlost > 0) n.rychlostHistorie = rychlost;
+      break;
+    }
     case KLIC_MAPY.paleta: {
       const p = hodnota === null ? vychozi.paleta : Number(hodnota);
       if (Number.isInteger(p) && p >= 0 && p < POCET_PALET) n.paleta = p;
