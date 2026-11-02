@@ -96,7 +96,7 @@ Stejný příkaz zapíše geometrii do `Brain-Map-diagnostika.md` v kořeni vaul
 
 ## Changelog
 
-**0.2.3** - Přehrávání historie má pod hůlkou posuvník rychlosti v souborech za sekundu, vidět jen během přehrávání. Kamera jde rovnou na celek a během přehrávání se nehýbe, kroužení ve 3D do konce stojí.
+**0.2.3-0.2.4** - Přehrávání historie má pod hůlkou posuvník rychlosti v souborech za sekundu, vidět jen během přehrávání. Kamera jde rovnou na celek a během přehrávání se nehýbe, kroužení ve 3D do konce stojí. 0.2.4 nahrazuje CSS selektor, který Obsidian hlásí jako pomalý, takže rozložení lišty už nestojí přepočet stylů navíc.
 
 **0.2.2** - Dependencies mají místo přepínače volbu hustoty (Off / 25 / 50 / 75 / 100 %) a počítají se jen odkazy s koncem v záběru, takže po přiblížení uvidíš místní vazby. Dřívější „zapnuto“ se změní na 50 %. Nová instalace se otevře ve 3D s vypnutými vazbami. Posun a zoom ve 2D se zapnutými vazbami je rychlejší.
 
@@ -104,21 +104,17 @@ Stejný příkaz zapíše geometrii do `Brain-Map-diagnostika.md` v kořeni vaul
 
 **0.2.0** - Tagy na mapě: z frontmatteru i z textu (`#tag`), volby **Tag links** a **All tags** v Settings, tagy v hledání a v panelu výběru a **Excluded tags** v nastavení pluginu. Tagy kopírují tvar mapy ve 2D i 3D a vazby k nim jsou karmínové.
 
-**0.1.10** - Ve 2D zůstává zvýraznění a vazby vybrané poznámky na ní i při oddálení, posun pravým tlačítkem ve 3D je na počítači 2× rychlejší, seznam palet je na Windows čitelný a vydání se staví podle lockfile.
-
-**0.1.9** - Klikací seznamy souborů a vazeb s **Back** a opravy pro kontrolu adresáře pluginů.
-
-**0.1.8** - První veřejná verze.
-
-- Mapa vaultu ve 2D a 3D s větvemi složek a odkazy.
-- Hledání podle názvu, animované přechody a panel výběru.
-- Volitelné přílohy, tři palety a vyloučení složek.
-- Dotykové ovládání a obnova mapy po otevření poznámky na mobilu.
-- Navigace **Overview** / **Detail** a anglické rozhraní.
-
 <details>
-<summary>Historie před veřejným vydáním</summary>
+<summary>Starší revize</summary>
 
+- **0.1.10** - Ve 2D zůstává zvýraznění a vazby vybrané poznámky na ní i při oddálení, posun pravým tlačítkem ve 3D je na počítači 2× rychlejší, seznam palet je na Windows čitelný a vydání se staví podle lockfile.
+- **0.1.9** - Klikací seznamy souborů a vazeb s **Back** a opravy pro kontrolu adresáře pluginů.
+- **0.1.8** - První veřejná verze.
+  - Mapa vaultu ve 2D a 3D s větvemi složek a odkazy.
+  - Hledání podle názvu, animované přechody a panel výběru.
+  - Volitelné přílohy, tři palety a vyloučení složek.
+  - Dotykové ovládání a obnova mapy po otevření poznámky na mobilu.
+  - Navigace **Overview** / **Detail** a anglické rozhraní.
 - **0.1.7** - Přibylo **Overview** ve 2D, vystředění výběru při návratu z 3D, obnova 3D kamery po Zpět a přesun ukazatele výkonu (první snímek, výběr, paměť) do **Settings**.
 - **0.1.6** - Zviditelnil se přepínač 2D/3D a do panelu **Settings** přibylo **Refresh map**.
 - **0.1.5** - Přibyl 3D pohled s otáčením, ovládáním kamery a návratem do 2D při nedostupném WebGL.

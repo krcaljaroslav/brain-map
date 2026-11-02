@@ -1467,7 +1467,7 @@ function prepniHistorii() {
  const rychlost = nactiRychlost(nacti(KLIC.rychlostHistorie), osa.soubory.length);
  historie = { osa, narozeni, rychlost, cas: 0, posledni: ted, pauza: false, rucni: false, stav: ulozeny };
  (prvek('historie-rychlost') as HTMLInputElement).value = String(polohaRychlosti(rychlost, osa.soubory.length));
- prvek('historie-ovladani').hidden = osa.soubory.length <= 1;
+ zobrazOvladaniHistorie(osa.soubory.length > 1);
  aktualizujRychlost();
  if (!varovaniHistorie && diagnostikaVzniku(vznik, Array.from(typ)).podilNejcastejsihoDne > 0.5) { varovaniHistorie = true; volby.upozorni?.(textyAnimace.historieVarovani); }
  posledniOdhaleno = -1;
@@ -1480,8 +1480,14 @@ function ukonciHistorii() {
  historie = null;
  const tlacitko = prvek('historie'); tlacitko.title = textyAnimace.historie; tlacitko.setAttribute('aria-label', textyAnimace.historie); tlacitko.setAttribute('aria-pressed', 'false');
  prvek('historie-stitek').hidden = true;
- prvek('historie-ovladani').hidden = true;
+ zobrazOvladaniHistorie(false);
  zneplatniStatiku();
+}
+// Lišta se zalomí třídou místo CSS :has (Obsidian Score card: :has zhoršuje invalidaci selektorů).
+function zobrazOvladaniHistorie(viditelne: boolean) {
+ const ovladani = prvek('historie-ovladani');
+ ovladani.hidden = !viditelne;
+ ovladani.parentElement?.classList.toggle('s-historii', viditelne);
 }
 function aktualizujRychlost() {
  if (!historie) return;

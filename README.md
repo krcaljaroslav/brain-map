@@ -96,7 +96,7 @@ The same command writes geometry to `Brain-Map-diagnostika.md` at the vault root
 
 ## Changelog
 
-**0.2.3** - History playback has a speed slider in files per second under the wand, shown only while it plays. The camera goes straight to the overview and no longer moves during playback, and 3D orbiting pauses until it ends.
+**0.2.3-0.2.4** - History playback has a speed slider in files per second under the wand, shown only while it plays. The camera goes straight to the overview and no longer moves during playback, and 3D orbiting pauses until it ends. 0.2.4 replaces a CSS selector that Obsidian flags as slow, so the toolbar layout no longer costs extra style recalculation.
 
 **0.2.2** - Dependencies have a density option (Off / 25 / 50 / 75 / 100 %) instead of the switch, and only links with an end in view count, so zooming in shows the local links. Earlier "on" becomes 50 %. A new install opens in 3D with links off. 2D panning and zooming with links on is faster.
 
@@ -104,21 +104,17 @@ The same command writes geometry to `Brain-Map-diagnostika.md` at the vault root
 
 **0.2.0** - Tags on the map: from frontmatter and inline `#tags`, with **Tag links** and **All tags** in Settings, tags in search and in the selection panel, and **Excluded tags** in the plugin settings. Tags follow the shape of the map in 2D and 3D and are linked in crimson.
 
-**0.1.10** - In 2D the selected note keeps its highlight and links when you zoom out, right-button panning in 3D is twice as fast on desktop, the palette list is readable on Windows, and releases are built from a lockfile.
-
-**0.1.9** - Clickable file and link lists with **Back**, and fixes for the community directory review.
-
-**0.1.8** - First public version.
-
-- 2D and 3D vault maps with folder branches and links.
-- Name search, animated navigation and a selection panel.
-- Optional attachments, three palettes and folder exclusions.
-- Touch controls and restoration of the map after opening a note on mobile.
-- **Overview** / **Detail** navigation and an English interface.
-
 <details>
-<summary>Pre-release history</summary>
+<summary>Older revisions</summary>
 
+- **0.1.10** - In 2D the selected note keeps its highlight and links when you zoom out, right-button panning in 3D is twice as fast on desktop, the palette list is readable on Windows, and releases are built from a lockfile.
+- **0.1.9** - Clickable file and link lists with **Back**, and fixes for the community directory review.
+- **0.1.8** - First public version.
+  - 2D and 3D vault maps with folder branches and links.
+  - Name search, animated navigation and a selection panel.
+  - Optional attachments, three palettes and folder exclusions.
+  - Touch controls and restoration of the map after opening a note on mobile.
+  - **Overview** / **Detail** navigation and an English interface.
 - **0.1.7** - Added **Overview** in 2D, centred the selection when returning from 3D, restored the 3D camera after Back, and moved the performance readout (first frame, selection, memory) into **Settings**.
 - **0.1.6** - Made the 2D/3D switch visible and added **Refresh map** to the map's **Settings** panel.
 - **0.1.5** - Added the 3D view with rotation, camera controls and a return to 2D when WebGL is unavailable.
