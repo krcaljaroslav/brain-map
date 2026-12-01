@@ -1,0 +1,7 @@
+{
+  // Typy obalu a jádra bez testů. "obsidian" tu dává jen deklarace rozšíření DOM (createEl, setCssStyles), na které se ptá
+  // src/dom-prvky.ts a src/css-styly.ts; modul se do bundlu webu nedostane (hlídá tests/validace-web.sh).
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["obsidian"] },
+  "include": ["vstup.ts"]
+}

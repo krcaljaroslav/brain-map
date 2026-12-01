@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Brain Map</title>
+<link rel="stylesheet" href="__ZAKLAD__mozek.css">
+<style>
+/* Stránka hostitele: mapa drží celou plochu okna mimo výřezy displeje. Vzhled mapy je celý v mozek.css pod .mozek-koren. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: #060913; color: #dde6ff; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+#mapa { position: fixed; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: env(safe-area-inset-bottom); left: env(safe-area-inset-left); }
+#stav, noscript p {
+	position: fixed; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%);
+	margin: 0; padding: 10px 16px; border-radius: 10px; max-width: min(90vw, 520px); text-align: center;
+	background: rgba(10, 14, 28, 0.78); border: 1px solid rgba(140, 170, 255, 0.22);
+}
+#stav.chyba { border-color: #ff5e7e; color: #ffc1cf; }
+#stav[hidden] { display: none; }
+.mozek-koren .lista .obal-prehled {
+	color: var(--mozek-text); text-decoration: none; white-space: nowrap; padding: 8px 10px; border-radius: 8px; min-height: 36px;
+	display: inline-flex; align-items: center; background: var(--mozek-sklo); border: 1px solid var(--mozek-okraj);
+}
+.mozek-koren .lista .obal-prehled:hover { border-color: var(--mozek-akcent); }
+.mozek-koren .lista .obal-nadpis {
+	font-size: 16px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
+	color: var(--mozek-akcent); text-shadow: 0 0 12px rgba(77, 243, 255, 0.55);
+}
+.mozek-koren .nastaveni .obal-vault input {
+	min-height: 36px; padding: 6px 10px; border-radius: 9px; background: var(--mozek-sklo); border: 1px solid var(--mozek-okraj); color: var(--mozek-text);
+}
+@media (max-width: 700px) { .mozek-koren .lista .obal-nadpis { display: none; } }
+</style>
+<script defer src="__ZAKLAD__mozek.js"></script>
+</head>
+<body>
+<main id="mapa"></main>
+<p id="stav" role="status" hidden></p>
+<noscript><p>JavaScript is required to display the map. / K zobrazení mapy je potřeba JavaScript.</p></noscript>
+</body>
+</html>

@@ -1,5 +1,5 @@
-import { vychoziTextyHistorie, type TextyHistorie } from './jadro/texty-mapy.ts';
-import { vychoziTextyMapy, type TextyMapy } from './jadro/texty-mapy.ts';
+import { ceskeTextyHistorie, vychoziTextyHistorie, type TextyHistorie } from './jadro/texty-mapy.ts';
+import { ceskeTextyMapy, vychoziTextyMapy, type TextyMapy } from './jadro/texty-mapy.ts';
 
 const EN = {
   nazevPohledu: 'Brain Map',
@@ -49,3 +49,58 @@ export function textyMapy(): TextyMapy { return TEXTY_MAPY_EN; }
 
 export const TEXTY_HISTORIE_EN = vychoziTextyHistorie('en');
 export function textyHistorie(): TextyHistorie { return TEXTY_HISTORIE_EN; }
+
+// Web (druhý vstup buildu web/, #22): jazyková větev společného slovníku podle jazyka prohlížeče, výchozí angličtina, čeština
+// pro cs. Plugin tyhle exporty nevolá: jeho jazyk určuje jen t(), textyMapy() a textyHistorie() výše.
+export type JazykWebu = 'en' | 'cs';
+
+/** Texty, které zobrazuje webový obal mimo mapu: titulek okna, nadpis, odkaz na přehled, jméno vaultu a chyby načtení dat. */
+export interface TextyObaluWebu {
+  titulek: string;
+  nadpis: string;
+  prehled: string;
+  prehledPopis: string;
+  jmenoVaultu: string;
+  jmenoVaultuNapoveda(vault: string): string;
+  http403: string;
+  http404: string;
+  httpJine(stav: number): string;
+}
+
+const OBAL_WEBU: Readonly<Record<JazykWebu, TextyObaluWebu>> = {
+  en: {
+    titulek: 'Brain Map - vault map',
+    nadpis: 'Brain Map',
+    prehled: 'Overview',
+    prehledPopis: 'Back to the overview',
+    jmenoVaultu: 'Vault name for Obsidian',
+    jmenoVaultuNapoveda: (vault) => `The name of this vault in Obsidian on this device. Empty field = name from the map data (${vault}).`,
+    http403: 'you do not have permission to view the map data',
+    http404: 'the map data has not been generated yet',
+    httpJine: (stav) => `HTTP ${stav}`,
+  },
+  cs: {
+    titulek: 'Mozek - mapa vaultu',
+    nadpis: 'Mozek',
+    prehled: 'Přehled',
+    prehledPopis: 'Zpět na přehled',
+    jmenoVaultu: 'Jméno vaultu pro Obsidian',
+    jmenoVaultuNapoveda: (vault) => `Jméno tohoto vaultu v Obsidianu na tomto zařízení. Prázdné pole = jméno z dat mapy (${vault}).`,
+    http403: 'nemáš oprávnění data mapy zobrazit',
+    http404: 'data mapy zatím nikdo nevygeneroval',
+    httpJine: (stav) => `HTTP ${stav}`,
+  },
+};
+
+/** Jazyk webu z jazyka prohlížeče (navigator.language): čeština pro cs, cs-CZ a cs_CZ, cokoli jiného včetně chybějícího anglicky. */
+export function jazykWebu(jazykProhlizece: string | null | undefined): JazykWebu {
+  return /^cs(?:[-_]|$)/i.test(jazykProhlizece ?? '') ? 'cs' : 'en';
+}
+
+export interface TextyWebu { jazyk: JazykWebu; obal: TextyObaluWebu; mapa: TextyMapy; historie: TextyHistorie }
+
+export function textyWebu(jazyk: JazykWebu): TextyWebu {
+  return jazyk === 'cs'
+    ? { jazyk, obal: OBAL_WEBU.cs, mapa: ceskeTextyMapy(), historie: ceskeTextyHistorie() }
+    : { jazyk, obal: OBAL_WEBU.en, mapa: TEXTY_MAPY_EN, historie: TEXTY_HISTORIE_EN };
+}

@@ -128,3 +128,77 @@ export function vychoziTextyHistorie(jazyk = 'en'): TextyHistorie {
   historieStitek: (cas, pocet) => `${new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(cas)} · ${new Intl.NumberFormat('en').format(pocet)} ${pocet === 1 ? 'file' : 'files'}`,
  };
 }
+
+// Česká větev společného slovníku (#22): web ji volí podle jazyka prohlížeče, plugin ji nepředává a zůstává anglicky.
+// Výchozí slovníky výše se podle parametru jazyka nemění v textu, jen ve formátu čísel; čeština má proto vlastní funkce.
+function ceskySouboru(pocet: number): string { return pocet === 1 ? 'soubor' : pocet >= 2 && pocet <= 4 ? 'soubory' : 'souborů'; }
+
+export function ceskeTextyMapy(): TextyMapy {
+ const cislo = new Intl.NumberFormat('cs');
+ return {
+  popisMapy: 'Myšlenková mapa vaultu',
+  popisMapy3d: 'Myšlenková mapa vaultu ve 3D',
+  hledat: 'Hledat poznámku',
+  hledatPopis: 'Hledat v mapě',
+  meridloTitulek: 'Měřidlo: první snímek, snímek výběru, paměť',
+  celek: 'Celek',
+  detail: 'Detail',
+  detailTitulek: 'Přiletět k vybranému uzlu',
+  celekTitulek: 'Zpět na celou mapu',
+  nastaveni: 'Nastavení',
+  pohled: 'Pohled',
+  zavislosti: 'Závislosti',
+  tagLinks: 'Vazby tagů',
+  allTags: 'Všechny tagy',
+  tags: 'Tagy',
+  notes: 'Poznámky',
+  ostatni: 'Ostatní soubory',
+  hloubka: 'Hloubka (3D)',
+  krouzeni: 'Kroužení v klidu',
+  rozbalitVse: 'Rozbalit vše',
+  sbalitVse: 'Sbalit vše',
+  obnovit: 'Obnovit mapu',
+  obnovitTitulek: 'Obnovit mapu z vaultu',
+  paleta: 'Paleta',
+  palety: ['Polární záře', 'Neonová noc', 'Korál a jantar'],
+  napoveda2d: 'Klik vybere. Dvojklik nebo podržení sbalí složku a otevře poznámku. Kolečko a dva prsty přibližují, tažení posouvá.',
+  napoveda3d: 'Tažení otáčí, dva prsty přibližují a posouvají (na PC kolečko, pravé tlačítko nebo Shift + tažení). Ťuknutí na bod ho vybere a přiletí k němu, ťuknutí do prázdna výběr zruší. Klávesy: R celek, F k vybranému, Esc zrušit, WASD + Q/E let (Shift rychleji).',
+  nacitam: 'Načítám mapu…',
+  zrusitVyber: 'Zrušit výběr',
+  zpet: 'Zpět',
+  dalsich: (pocet) => `a dalších ${pocet}`,
+  sbalit: 'Sbalit',
+  rozbalit: 'Rozbalit',
+  otevritPoznamku: 'Otevřít poznámku',
+  korenVaultu: '(kořen vaultu)',
+  souboru: ceskySouboru,
+  odchozich: 'odchozích',
+  prichozich: 'příchozích',
+  nicNenalezeno: 'Nic nenalezeno',
+  vazbyOff: 'Vypnuto',
+  vazbyPocet: (zobrazeno, celkem) => `${cislo.format(zobrazeno)} z ${cislo.format(celkem)}`,
+  prvniSnimek: (ms) => `1. snímek ${ms} ms`,
+  snimekVyberu: (ms) => `výběr ${ms} ms`,
+  nelze3d: (duvod) => `3D pohled tu nejde: ${duvod}. Mapa zůstává ve 2D.`,
+  bez3dVPluginu: '3D v tomto pluginu zatím není',
+  bezWebgl: 'WebGL není dostupné',
+  ztracenWebgl: 'kontext WebGL se ztratil',
+  selhalWebgl: 'WebGL selhalo: ',
+  pocitam3d: 'Počítám 3D rozložení…',
+  nacteniSelhalo: (zprava) => `Mapu se nepodařilo načíst: ${zprava}.`,
+  neplatnaData: 'neplatný tvar dat',
+ };
+}
+
+export function ceskeTextyHistorie(): TextyHistorie {
+ const cislo = new Intl.NumberFormat('cs'), rychlost = new Intl.NumberFormat('cs', { maximumSignificantDigits: 2 });
+ const mesic = new Intl.DateTimeFormat('cs', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+ return {
+  historie: 'Přehrát historii vaultu (mezerník pozastaví)',
+  historieStop: 'Zastavit historii vaultu',
+  historieRychlostPopis: 'Rychlost přehrávání historie v souborech za sekundu',
+  historieRychlost: (souboruZaS, zbyva) => `${rychlost.format(souboruZaS)} souborů/s · zbývá ~${cislo.format(zbyva)} s`,
+  historieVarovani: 'Většina souborů má stejný den vzniku. Tato data nemusí odpovídat skutečné historii vaultu.',
+  historieStitek: (cas, pocet) => `${mesic.format(cas)} · ${cislo.format(pocet)} ${ceskySouboru(pocet)}`,
+ };
+}

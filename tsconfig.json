@@ -18,6 +18,6 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["main.ts", "src/**/*", "tests/**/*.ts"],
+  "include": ["main.ts", "src/**/*", "web/**/*.ts", "tests/**/*.ts"],
   "exclude": ["node_modules", "main.js", "tests/.vystup"]
 }

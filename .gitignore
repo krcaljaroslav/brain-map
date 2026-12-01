@@ -1,6 +1,7 @@
 # Publish only the source, build configuration, and public documentation.
 /*
 !/src/
+!/web/
 !/main.ts
 !/styles.css
 !/manifest.json
