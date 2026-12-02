@@ -30,6 +30,24 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #060913; col
 	min-height: 36px; padding: 6px 10px; border-radius: 9px; background: var(--mozek-sklo); border: 1px solid var(--mozek-okraj); color: var(--mozek-text);
 }
 @media (max-width: 700px) { .mozek-koren .lista .obal-nadpis { display: none; } }
+/* Note map (B4): text otevřené poznámky jen ke čtení vlevo nad mapou, pod lištou a nad panelem výběru jádra (--obal-text-dole
+   počítá obal z jeho výšky); na úzkém displeji přes celou šířku nahoře. Záběr Note map jádro počítá z plochy vedle panelu, na úzkém
+   displeji pod ním (zakrytoNoteMap ve vstup.ts); tam obal omezí výšku panelu (--obal-text-max), aby pás pro záběr měl aspoň čtvrtinu
+   výšky; když by pás při 80 px panelu neměl ani 48 px (nebo nevznikl), panel ustoupí až na 36 px (min-height bere --obal-text-max). Přepínač Text / Map / Split pro telefon je C3. */
+.obal-text {
+	position: fixed; z-index: 4; box-sizing: border-box; overflow: auto; overscroll-behavior: contain;
+	left: calc(env(safe-area-inset-left) + 12px); top: calc(env(safe-area-inset-top) + 60px); bottom: calc(env(safe-area-inset-bottom) + var(--obal-text-dole, 12px));
+	width: min(380px, 34vw); min-height: 80px; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; line-height: 1.5;
+	background: rgba(10, 14, 28, 0.86); border: 1px solid rgba(140, 170, 255, 0.22);
+}
+.obal-text[hidden], .obal-text-pozn[hidden] { display: none; }
+.obal-text-nazev { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: #4df3ff; overflow-wrap: anywhere; }
+.obal-text-pozn { margin: 0 0 8px; font-size: 12.5px; font-style: italic; color: #9fb0d8; }
+.obal-text .radek { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px 6px; border-radius: 6px; }
+.obal-text .radek.nadpis { font-weight: 600; color: #f2f6ff; }
+.obal-text .radek.odstup { margin-top: 0.6em; }
+.obal-text .radek.vybrany { background: rgba(77, 243, 255, 0.14); box-shadow: inset 2px 0 0 #4df3ff; }
+@media (max-width: 700px) { .obal-text { right: calc(env(safe-area-inset-right) + 12px); width: auto; bottom: auto; max-height: min(36vh, var(--obal-text-max, 36vh)); min-height: min(80px, var(--obal-text-max, 80px)); } }
 </style>
 <script defer src="__ZAKLAD__mozek.js"></script>
 </head>

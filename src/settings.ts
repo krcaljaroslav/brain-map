@@ -25,6 +25,10 @@ export interface NastaveniMozku {
   sbalene: string[];
   pohled: '2d' | '3d';
   rychlostHistorie?: number;
+  /** Note map (B5): vstup B přiblížením ('zoom'); chybí = vstup A tlačítkem. Jádro ho na telefonu nenabízí ani nepoužije (#18). */
+  vstupPoznamky?: 'zoom';
+  /** Note map (B5): práh vstupu B jako podíl kratší strany plochy ('0.1'-'0.45' z nabídky jádra); chybí = výchozí práh jádra. */
+  prahPoznamky?: string;
 }
 
 export const POCET_PALET = KLICE_PALET.length;
@@ -58,7 +62,11 @@ export const KLIC_MAPY = {
   krouzeni: 'mozek.krouzeni',
   ostatni: 'mozek.ostatni',
   rychlostHistorie: 'mozek.rychlostHistorie',
+  vstupPoznamky: 'mozek.vstupPoznamky',
+  prahPoznamky: 'mozek.prahPoznamky',
 } as const;
+/** Prahy vstupu B, které nabízí jádro (src/jadro/mapa.ts PRAHY_B); jiná uložená hodnota se zahodí. */
+const PRAHY_POZNAMKY = ['0.1', '0.15', '0.2', '0.3', '0.45'];
 
 function jePoleRetezcu(hodnota: unknown): hodnota is string[] {
   return Array.isArray(hodnota) && hodnota.every((polozka) => typeof polozka === 'string');
@@ -85,6 +93,8 @@ export function nactiNastaveni(ulozena: unknown): NastaveniMozku {
   if (jePoleRetezcu(d.vylouceneTagy)) vysledek.vylouceneTagy = radkyTagu(d.vylouceneTagy.join('\n'));
   if (jePoleRetezcu(d.sbalene)) vysledek.sbalene = [...new Set(d.sbalene)];
   if (d.pohled === '2d' || d.pohled === '3d') vysledek.pohled = d.pohled;
+  if (d.vstupPoznamky === 'zoom') vysledek.vstupPoznamky = 'zoom';
+  if (typeof d.prahPoznamky === 'string' && PRAHY_POZNAMKY.includes(d.prahPoznamky)) vysledek.prahPoznamky = d.prahPoznamky;
   return vysledek;
 }
 
@@ -92,6 +102,8 @@ export function nactiNastaveni(ulozena: unknown): NastaveniMozku {
 export function hodnotyMapy(n: NastaveniMozku): Record<string, string> {
   return {
     ...(n.rychlostHistorie === undefined ? {} : { [KLIC_MAPY.rychlostHistorie]: String(n.rychlostHistorie) }),
+    ...(n.vstupPoznamky === undefined ? {} : { [KLIC_MAPY.vstupPoznamky]: n.vstupPoznamky }),
+    ...(n.prahPoznamky === undefined ? {} : { [KLIC_MAPY.prahPoznamky]: n.prahPoznamky }),
     [KLIC_MAPY.paleta]: String(n.paleta),
     [KLIC_MAPY.sbalene]: JSON.stringify(n.sbalene),
     [KLIC_MAPY.zavislosti]: String(n.zavislosti),
@@ -151,6 +163,12 @@ export function zapisZMapy(n: NastaveniMozku, klic: string, hodnota: string | nu
     case KLIC_MAPY.zavislosti: n.zavislosti = nactiHustotu(hodnota); break;
     case KLIC_MAPY.ostatni: prepinac('ostatni'); break;
     case KLIC_MAPY.krouzeni: prepinac('krouzeni'); break;
+    case KLIC_MAPY.vstupPoznamky:
+      if (hodnota === 'zoom') n.vstupPoznamky = 'zoom'; else if (hodnota === null || hodnota === 'tlacitko') delete n.vstupPoznamky;
+      break;
+    case KLIC_MAPY.prahPoznamky:
+      if (hodnota === null) delete n.prahPoznamky; else if (PRAHY_POZNAMKY.includes(hodnota)) n.prahPoznamky = hodnota;
+      break;
     default: break;
   }
   return JSON.stringify(n) !== pred;

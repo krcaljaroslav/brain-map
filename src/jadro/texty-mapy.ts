@@ -202,3 +202,55 @@ export function ceskeTextyHistorie(): TextyHistorie {
   historieStitek: (cas, pocet) => `${mesic.format(cas)} · ${cislo.format(pocet)} ${ceskySouboru(pocet)}`,
  };
 }
+
+// Note map (revize 0.3.0, B3): vlastní slovník jako historie, aby výčet klíčů TextyMapy zůstal beze změny.
+export interface TextyNoteMap {
+	noteMap: string;
+	zavritNoteMap: string;
+	stropUzlu(uzlu: number, strop: number): string;
+	zmizela: string;
+	/** B5: návrat z Note map do vaultu (tlačítko u přepínačů úrovní) */
+	zpetDoVaultu: string;
+	/** B5: přepínače úrovní sémantického zoomu (nadpisy, odrážky, věty) a jejich skupina */
+	urovne: readonly [string, string, string];
+	urovneSkupina: string;
+	/** B5: nastavení vstupu do Note map (A tlačítko, B přiblížení) a prahu přiblížení */
+	vstup: string;
+	vstupTlacitkem: string;
+	vstupPriblizenim: string;
+	prahVstupu: string;
+	prahNapoveda: string;
+}
+export function vychoziTextyNoteMap(jazyk = 'en'): TextyNoteMap {
+ return {
+  noteMap: 'Note map',
+  zavritNoteMap: 'Close note map',
+  stropUzlu: (uzlu, strop) => `The note is too large for sentences (${new Intl.NumberFormat(jazyk).format(uzlu)} nodes, limit ${new Intl.NumberFormat(jazyk).format(strop)}). Sentences are hidden.`,
+  zmizela: 'The note is no longer in the vault. Note map closed.',
+  zpetDoVaultu: 'Back to vault',
+  urovne: ['Headings', 'Bullets', 'Sentences'],
+  urovneSkupina: 'Note map detail',
+  vstup: 'Open note map',
+  vstupTlacitkem: 'With the Note map button',
+  vstupPriblizenim: 'By zooming in on a note',
+  prahVstupu: 'Zoom-in threshold',
+  prahNapoveda: 'Share of the screen the note map would cover when it opens by zooming in.',
+ };
+}
+export function ceskeTextyNoteMap(): TextyNoteMap {
+ const cislo = new Intl.NumberFormat('cs');
+ return {
+  noteMap: 'Note map',
+  zavritNoteMap: 'Zavřít Note map',
+  stropUzlu: (uzlu, strop) => `Poznámka je na věty moc velká (${cislo.format(uzlu)} uzlů, strop ${cislo.format(strop)}). Věty jsou skryté.`,
+  zmizela: 'Poznámka už ve vaultu není. Note map je zavřená.',
+  zpetDoVaultu: 'Zpět do vaultu',
+  urovne: ['Nadpisy', 'Odrážky', 'Věty'],
+  urovneSkupina: 'Podrobnost Note map',
+  vstup: 'Otevření Note map',
+  vstupTlacitkem: 'Tlačítkem Note map',
+  vstupPriblizenim: 'Přiblížením poznámky',
+  prahVstupu: 'Práh přiblížení',
+  prahNapoveda: 'Podíl obrazovky, který Note map zabere, když se otevře přiblížením.',
+ };
+}

@@ -1,5 +1,6 @@
 import { ceskeTextyHistorie, vychoziTextyHistorie, type TextyHistorie } from './jadro/texty-mapy.ts';
 import { ceskeTextyMapy, vychoziTextyMapy, type TextyMapy } from './jadro/texty-mapy.ts';
+import { ceskeTextyNoteMap, vychoziTextyNoteMap, type TextyNoteMap } from './jadro/texty-mapy.ts';
 
 const EN = {
   nazevPohledu: 'Brain Map',
@@ -54,7 +55,10 @@ export function textyHistorie(): TextyHistorie { return TEXTY_HISTORIE_EN; }
 // pro cs. Plugin tyhle exporty nevolá: jeho jazyk určuje jen t(), textyMapy() a textyHistorie() výše.
 export type JazykWebu = 'en' | 'cs';
 
-/** Texty, které zobrazuje webový obal mimo mapu: titulek okna, nadpis, odkaz na přehled, jméno vaultu a chyby načtení dat. */
+/**
+ * Texty, které zobrazuje webový obal mimo mapu: titulek okna, nadpis, odkaz na přehled, jméno vaultu, chyby načtení dat a pro
+ * Note map (B4) hlášky načtení souboru obsahu poznámky a levý panel s jejím textem.
+ */
 export interface TextyObaluWebu {
   titulek: string;
   nadpis: string;
@@ -65,6 +69,15 @@ export interface TextyObaluWebu {
   http403: string;
   http404: string;
   httpJine(stav: number): string;
+  obsahNeni: string;
+  obsahChybi: string;
+  obsah403: string;
+  obsah404: string;
+  obsahJine(stav: number): string;
+  obsahSit: string;
+  obsahVadny: string;
+  panelTextu: string;
+  jenNadpisy: string;
 }
 
 const OBAL_WEBU: Readonly<Record<JazykWebu, TextyObaluWebu>> = {
@@ -78,6 +91,15 @@ const OBAL_WEBU: Readonly<Record<JazykWebu, TextyObaluWebu>> = {
     http403: 'you do not have permission to view the map data',
     http404: 'the map data has not been generated yet',
     httpJine: (stav) => `HTTP ${stav}`,
+    obsahNeni: 'This map data has no note content. Generate the map again with note content.',
+    obsahChybi: 'The content of this note is not in the map data.',
+    obsah403: 'You do not have permission to view the note content.',
+    obsah404: 'The note content was not found. Reload the page, the map data may have been regenerated.',
+    obsahJine: (stav) => `The note content could not be loaded (HTTP ${stav}).`,
+    obsahSit: 'The note content could not be loaded. Check the connection.',
+    obsahVadny: 'The note content could not be read.',
+    panelTextu: 'Note text (read only)',
+    jenNadpisy: 'Only headings of this note are published.',
   },
   cs: {
     titulek: 'Mozek - mapa vaultu',
@@ -89,6 +111,15 @@ const OBAL_WEBU: Readonly<Record<JazykWebu, TextyObaluWebu>> = {
     http403: 'nemáš oprávnění data mapy zobrazit',
     http404: 'data mapy zatím nikdo nevygeneroval',
     httpJine: (stav) => `HTTP ${stav}`,
+    obsahNeni: 'Data mapy neobsahují obsah poznámek. Mapu je potřeba vygenerovat znovu i s obsahem.',
+    obsahChybi: 'Obsah této poznámky v datech mapy není.',
+    obsah403: 'Nemáš oprávnění zobrazit obsah poznámky.',
+    obsah404: 'Obsah poznámky se nenašel. Obnov stránku, data mapy se mezitím mohla přegenerovat.',
+    obsahJine: (stav) => `Obsah poznámky se nepodařilo načíst (HTTP ${stav}).`,
+    obsahSit: 'Obsah poznámky se nepodařilo načíst. Zkontroluj připojení.',
+    obsahVadny: 'Obsah poznámky se nepodařilo přečíst.',
+    panelTextu: 'Text poznámky (jen ke čtení)',
+    jenNadpisy: 'Z této poznámky se zveřejňují jen nadpisy.',
   },
 };
 
@@ -97,10 +128,10 @@ export function jazykWebu(jazykProhlizece: string | null | undefined): JazykWebu
   return /^cs(?:[-_]|$)/i.test(jazykProhlizece ?? '') ? 'cs' : 'en';
 }
 
-export interface TextyWebu { jazyk: JazykWebu; obal: TextyObaluWebu; mapa: TextyMapy; historie: TextyHistorie }
+export interface TextyWebu { jazyk: JazykWebu; obal: TextyObaluWebu; mapa: TextyMapy; historie: TextyHistorie; noteMap: TextyNoteMap }
 
 export function textyWebu(jazyk: JazykWebu): TextyWebu {
   return jazyk === 'cs'
-    ? { jazyk, obal: OBAL_WEBU.cs, mapa: ceskeTextyMapy(), historie: ceskeTextyHistorie() }
-    : { jazyk, obal: OBAL_WEBU.en, mapa: TEXTY_MAPY_EN, historie: TEXTY_HISTORIE_EN };
+    ? { jazyk, obal: OBAL_WEBU.cs, mapa: ceskeTextyMapy(), historie: ceskeTextyHistorie(), noteMap: ceskeTextyNoteMap() }
+    : { jazyk, obal: OBAL_WEBU.en, mapa: TEXTY_MAPY_EN, historie: TEXTY_HISTORIE_EN, noteMap: vychoziTextyNoteMap('en') };
 }

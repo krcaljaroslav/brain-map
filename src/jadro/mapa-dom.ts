@@ -2,11 +2,13 @@ import { vytvorPrvek, vytvorSvg } from '../dom-prvky.ts';
 // DOM mapy Mozek (B1b): totéž, co index.html webu, ale vytvořené uvnitř kontejneru bez globálních id. Jediné id je lokální
 // a unikátní pro aria-controls; místo modulového čítače instancí (mozek-dom.js) ho tvoří náhodná přípona, takže modul nemá
 // žádný stav. Prvky se vracejí v mapě pod stejnými klíči, jaké web čte přes getElementById.
-import type { TextyMapy, TextyHistorie } from './texty-mapy.ts';
+import type { TextyMapy, TextyHistorie, TextyNoteMap } from './texty-mapy.ts';
 
 export type PrvkyMapy = Map<string, HTMLElement>;
 
-export function postavDom(dokument: Document, kontejner: HTMLElement, t: TextyMapy, muzeObnovit = false, historie?: TextyHistorie): { koren: HTMLElement; prvky: PrvkyMapy } {
+// noteMap (B3): bez něj DOM beze změny; s ním odstavec vybraného uzlu Note map v panelu a tlačítko Note map na konci akcí panelu
+// (pořadí dosavadních tlačítek zůstává, harnessy je hledají podle pozice)
+export function postavDom(dokument: Document, kontejner: HTMLElement, t: TextyMapy, muzeObnovit = false, historie?: TextyHistorie, noteMap?: TextyNoteMap): { koren: HTMLElement; prvky: PrvkyMapy } {
 	const prvky: PrvkyMapy = new Map();
 	const el = (znacka: keyof HTMLElementTagNameMap, atributy: Record<string, unknown> = {}, deti: (HTMLElement | string)[] = []): HTMLElement => {
 		const prvek = vytvorPrvek(dokument, znacka);
@@ -54,6 +56,13 @@ export function postavDom(dokument: Document, kontejner: HTMLElement, t: TextyMa
 			el('div', { class: 'radek' }, [tlacitko('rozbalit-vse', t.rozbalitVse), tlacitko('sbalit-vse', t.sbalitVse)]),
 			...(muzeObnovit ? [tlacitko('obnovit', t.obnovit, { title: t.obnovitTitulek })] : []),
 			el('label', { class: 'pole' }, [t.paleta, el('select', { klic: 'paleta' }, t.palety.map((nazev, index) => el('option', { value: String(index), text: nazev })))]),
+			// Note map (B5): vstup A/B a práh přiblížení; jádro obě pole na telefonu odebere (volba B jen PC a tablet, drill #18)
+			...(noteMap ? [
+				el('label', { klic: 'notemap-vstup-pole', class: 'pole jen-2d' }, [noteMap.vstup, el('select', { klic: 'notemap-vstup', class: 'notemap-vstup' }, [
+					el('option', { value: 'tlacitko', text: noteMap.vstupTlacitkem }), el('option', { value: 'zoom', text: noteMap.vstupPriblizenim })])]),
+				el('label', { klic: 'notemap-prah-pole', class: 'pole jen-2d' }, [noteMap.prahVstupu, el('select', { klic: 'notemap-prah', class: 'notemap-prah' }, []),
+					el('span', { class: 'napoveda', text: noteMap.prahNapoveda })]),
+			] : []),
 			el('p', { class: 'napoveda jen-2d', text: t.napoveda2d }),
 			el('p', { class: 'napoveda jen-3d', text: t.napoveda3d }),
 			el('span', { klic: 'meridlo', class: 'meridlo', title: t.meridloTitulek }),
@@ -63,9 +72,19 @@ export function postavDom(dokument: Document, kontejner: HTMLElement, t: TextyMa
 		el('section', { klic: 'panel', class: 'panel', hidden: true, 'aria-live': 'polite' }, [
 			el('div', { class: 'panel-hlava' }, [el('h2', { klic: 'panel-nazev' }), tlacitko('panel-zavrit', '×', { class: 'tlacitko tlacitko-ikona', 'aria-label': t.zrusitVyber })]),
 			el('p', { klic: 'panel-cesta', class: 'panel-cesta' }),
+			...(noteMap ? [el('p', { klic: 'panel-uzel', class: 'panel-cesta panel-uzel', hidden: true })] : []),
 			el('p', { klic: 'panel-cisla', class: 'panel-cisla' }),
 			el('ul', { klic: 'panel-menu', class: 'mozek-panel-menu', hidden: true, 'aria-label': t.souboru(2) }),
-			el('div', { class: 'panel-akce' }, [tlacitko('panel-sbalit', t.sbalit), tlacitko('panel-obsidian', t.otevritPoznamku), tlacitko('panel-zrusit', t.zrusitVyber), tlacitko('panel-zpet', t.zpet, { hidden: true })]),
+			el('div', { class: 'panel-akce' }, [tlacitko('panel-sbalit', t.sbalit), tlacitko('panel-obsidian', t.otevritPoznamku), tlacitko('panel-zrusit', t.zrusitVyber, noteMap ? { class: 'tlacitko tlacitko-zrusit' } : {}), tlacitko('panel-zpet', t.zpet, { hidden: true }),
+				...(noteMap ? [tlacitko('panel-notemap', noteMap.noteMap, { class: 'tlacitko tlacitko-notemap', 'aria-pressed': 'false', hidden: true })] : [])]),
+			// Note map (B5): návrat do vaultu a přepínače úrovní sémantického zoomu (texty makety D) jen s otevřenou Note map; leží v panelu
+			// výběru, takže je hostitel odečítá ze záběru Note map stejně jako panel (zakrytoNoteMap) a nezakryjí body ani popisky
+			...(noteMap ? [el('div', { klic: 'notemap-ovladani', class: 'notemap-ovladani', hidden: true }, [
+				tlacitko('notemap-zpet', noteMap.zpetDoVaultu, { class: 'tlacitko notemap-zpet' }),
+				el('div', { class: 'notemap-urovne', role: 'group', 'aria-label': noteMap.urovneSkupina },
+					noteMap.urovne.map((text, uroven) => tlacitko(`notemap-uroven-${uroven}`, text, { 'data-uroven': String(uroven), 'aria-pressed': 'false' }))),
+				el('output', { klic: 'notemap-zoom', class: 'notemap-zoom' }),
+			])] : []),
 		]),
 	]);
 	if (historie && typeof dokument.createElementNS === 'function') {

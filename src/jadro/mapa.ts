@@ -16,7 +16,10 @@ import { setCssStyles } from '../css-styly.ts';
 import type { DataMapy, Vazba, Uzel } from '../adapter.ts';
 import { vytvorPohled3d, platnaKamera3d, type Kamera3d } from './mozek3d.ts';
 import { postavDom } from './mapa-dom.ts';
-import { vychoziTextyMapy, vychoziTextyHistorie, type TextyHistorie, type TextyMapy } from './texty-mapy.ts';
+import { vychoziTextyMapy, vychoziTextyHistorie, vychoziTextyNoteMap, type TextyHistorie, type TextyMapy, type TextyNoteMap } from './texty-mapy.ts';
+import { kresliDendrit, vytvorBufferDendritu, kresliNoteMapu, zasahNoteMap, prahyZoomu, type VysledekNoteMap } from './poznamka/kresleni2d.ts';
+import { rozlozNoteMap, type RozlozeniNoteMap } from './poznamka/rozlozeni.ts';
+import type { StromPoznamky, UzelPoznamky } from './poznamka/strom.ts';
 
 /** Registrace posluchače DOM; plugin předá registerDomEvent, bez ní jádro volá addEventListener. destroy() posluchače odebere vždy. */
 export type RegistracePosluchace = (cil: EventTarget, typ: string, posluchac: EventListener, volby?: AddEventListenerOptions) => void;
@@ -44,6 +47,19 @@ export interface VolbyMapy {
 	textyHistorie?: Partial<TextyHistorie>;
 	/** Uložený pohled k obnovení místo úvodního (tvar StavPohledu, neověřený); neplatný nebo s výběrem mimo data = úvodní pohled. */
 	stavPohledu?: unknown;
+	/** Note map (B3): texty tlačítka a hlášek; chybějící klíč má výchozí anglický text (vychoziTextyNoteMap). */
+	textyNoteMap?: Partial<TextyNoteMap>;
+	/** Strom poznámky pro Note map (plugin z metadataCache, web ze souboru obsahu); bez něj panel tlačítko Note map nenabízí. */
+	nactiStrom?(cesta: string): Promise<StromPoznamky>;
+	/** Uzel Note map vybraný v mapě (klik), null = výběr zrušen; hostitel podle něj posune editor. */
+	vybranUzelPoznamky?(uzel: UzelPoznamky | null): void;
+	/** Note map otevřená nebo přestavěná (její strom), nebo zavřená (null); hostitel podle ní ukáže nebo skryje text poznámky. */
+	otevrenaPoznamka?(strom: StromPoznamky | null): void;
+	/**
+	 * Okraje plátna v CSS px, které při otevřené Note map zakrývá hostitel (panel s textem poznámky). Volá se při otevření hned po
+	 * otevrenaPoznamka; záběr Note map se počítá ze zbytku plochy. Bez volby nebo null = celá plocha.
+	 */
+	zakrytoNoteMap?(): { vlevo?: number; nahore?: number; vpravo?: number; dole?: number } | null;
 }
 
 /**
@@ -78,12 +94,22 @@ export interface InstanceMapy {
 	stavPohledu(): StavPohledu | null;
 	/** Obnoví uložený pohled (setState po Zpět); před prvním vykreslením čeká na plochu, neplatný stav nic nezmění. */
 	obnovPohled(stav: unknown): void;
+	/** Note map (B3): rozbalí poznámku (typ 1) na místě nad ztlumeným vaultem; false = nejde (jiný typ, 3D, historie, bez plochy). */
+	otevriPoznamku(cesta: string, strom: StromPoznamky): boolean;
+	/** Zavře Note map a vrátí pohled a výběr z doby otevření (souřadnice vaultu jako bez Note map). */
+	zavriPoznamku(): void;
+	/** Živá přestavba otevřené Note map po změně poznámky; strom jiné poznámky se ignoruje. */
+	nastavStromPoznamky(strom: StromPoznamky): void;
+	/** Vybere nejhlubší uzel Note map, jehož vlastní text leží na řádku (kurzor editoru); hostiteli se nehlásí. */
+	vyberRadek(radek: number): void;
 }
 
 interface Posluchac { cil: EventTarget; typ: string; fn: EventListener; volby?: AddEventListenerOptions }
 interface Viditelny { id: number; x: number; y: number; r: number; alfa: number }
 interface Obdelnik { x0: number; y0: number; x1: number; y1: number }
-interface Let2d { od: Pohled; cil: Pohled; start: number; trvani: number; poTe(this: void): void }
+// kotva (B5, jen lety Note map): světový bod, jehož poloha na plátně se mění lineárně (bez skoku i při velkém rozsahu měřítka);
+// maxLn: strop změny ln měřítka za snímek (pomalý snímek let prodlouží, neskočí); u = dosažený postup letu
+interface Let2d { od: Pohled; cil: Pohled; start: number; trvani: number; poTe(this: void): void; kotva?: readonly [number, number]; maxLn?: number; u?: number }
 interface UzelOchranyTagu { x: number; y: number; r: number; mezera: number; dosah: number }
 type ProjekceTagu = ((wx: number, wy: number) => number[]) & { index?: IndexOchranyTagu };
 interface IndexOchranyTagu {
@@ -128,7 +154,7 @@ const ITERACI_RELAXACE = 80;
 const MIN_OBLOUK = [0, 0.3, 0.08, 0.03, 0.02];  // nejmenší oblouk složky podle hloubky (rad), ať malé větve nezmizí vedle velkých
 const PERSPEKTIVA = 0.3;       // měřítko podle z: 1/(1 - z*P); blízké (z=1) 1,43×, vzdálené (z=-1) 0,77×
 const ROZPTYL_Z = [0, 0.6, 0.4, 0.3, 0.22, 0.16, 0.12, 0.1, 0.08, 0.06];
-const KLIC = { paleta: 'mozek.paleta', sbalene: 'mozek.sbalene', zavislosti: 'mozek.zavislosti', hloubka: 'mozek.hloubka', pohled: 'mozek.pohled', krouzeni: 'mozek.krouzeni', ostatni: 'mozek.ostatni', rychlostHistorie: 'mozek.rychlostHistorie' };
+const KLIC = { paleta: 'mozek.paleta', sbalene: 'mozek.sbalene', zavislosti: 'mozek.zavislosti', hloubka: 'mozek.hloubka', pohled: 'mozek.pohled', krouzeni: 'mozek.krouzeni', ostatni: 'mozek.ostatni', rychlostHistorie: 'mozek.rychlostHistorie', vstupPoznamky: 'mozek.vstupPoznamky', prahPoznamky: 'mozek.prahPoznamky' };
 const PALETY = [
 	{ barvy: ['#4df3ff', '#7cff6b', '#ff6bd6', '#ffd166', '#8c7bff', '#ff8a5b', '#5bffc2', '#ff5e7e'], vazba: '#dff6ff', ven: '#ffe9a8', dovnitr: '#9fe7ff', soubor: '#cfd8ff' },
 	{ barvy: ['#ff2bd6', '#00f0ff', '#b6ff00', '#ff9f1c', '#8d6bff', '#00ff9c', '#ff4d6d', '#ffe600'], vazba: '#f3e6ff', ven: '#fff3a0', dovnitr: '#b4f0ff', soubor: '#e4d6ff' },
@@ -146,7 +172,8 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 const casVzniku = performance.now();
 const texty: TextyMapy = { ...vychoziTextyMapy(), ...volby.texty };
 const textyAnimace: TextyHistorie = { ...vychoziTextyHistorie(), ...volby.textyHistorie };
-const { koren, prvky } = postavDom(dokument, kontejner, texty, !!volby.obnov, textyAnimace);
+const textyNoteMap: TextyNoteMap = { ...vychoziTextyNoteMap(), ...volby.textyNoteMap };
+const { koren, prvky } = postavDom(dokument, kontejner, texty, !!volby.obnov, textyAnimace, textyNoteMap);
 if (volby.vzhledObsidian) koren.classList.add('obsidian');
 type Prvky = { 'pohled-3d': HTMLButtonElement; platno: HTMLCanvasElement; platno3d: HTMLCanvasElement; popisky3d: HTMLCanvasElement; hledat: HTMLInputElement; paleta: HTMLSelectElement; hloubka: HTMLInputElement; krouzeni: HTMLInputElement; ostatni: HTMLInputElement; tagLinks: HTMLInputElement; allTags: HTMLInputElement; zavislosti: HTMLSelectElement };
 const prvek = <K extends string>(id: K): K extends keyof Prvky ? Prvky[K] : HTMLElement => prvky.get(id) as K extends keyof Prvky ? Prvky[K] : HTMLElement;
@@ -203,12 +230,24 @@ let pohled3d: ReturnType<typeof vytvorPohled3d> | null = null, pohled3dAktivni =
 let kameraObnovy: Kamera3d | null = null;
 let rezimObnovy = cekajiciPohled ? (cekajiciPohled.rezim ?? '2d') : null;
 const sprity = new Map<string, HTMLCanvasElement>();
-const ladeniPrepinace = { popisky: true, zavislostiKresli: true };
+const ladeniPrepinace = { popisky: true, zavislostiKresli: true, ztlumeniPoznamky: true };
 const sirkyTextu = new Map<string, number>();
-const MAX_KUSU_VETVE = 24;
-// body a normály jedné větve se počítají do stále stejných polí (alokace na každou větev stála na telefonu milisekundy)
-const vetevX = new Float64Array(MAX_KUSU_VETVE + 1), vetevY = new Float64Array(MAX_KUSU_VETVE + 1), vetevNx = new Float64Array(MAX_KUSU_VETVE + 1), vetevNy = new Float64Array(MAX_KUSU_VETVE + 1);
+// body a normály jedné větve se počítají do stále stejných polí instance (sdílený dendrit vaultu a Note map, poznamka/kresleni2d.ts)
+const dendrit = vytvorBufferDendritu();
+// Note map (B3): otevřená poznámka nad ztlumeným vaultem; null = zavřená. sPoz = světové jednotky vaultu na jednotku rozložení,
+// kOtevreni = měřítko pohledu při otevření (sémantický zoom), stavPred = pohled a výběr k návratu při zavření
+let poznamka: { uzel: number; cesta: string; strom: StromPoznamky; roz: RozlozeniNoteMap; sPoz: number; kOtevreni: number; stavPred: StavPohledu | null; letOtevreni: Let2d; letPonoru: Let2d | null; navrat: boolean; vybranyUzel: number; bodX: Float64Array; bodY: Float64Array; vysledek: VysledekNoteMap | null } | null = null;
+// volba B (B5): vstup do Note map přiblížením (mozek.vstupPoznamky = 'zoom', jen mimo telefon), práh = podíl kratší strany plochy,
+// který by Note map při otevření zabrala; cekaB = cesta, jejíž strom se načítá; potlacenoB = cesta zavřená nad prahem (znovu až pod hysterezí)
+let vstupPoznamky: 'tlacitko' | 'zoom' = 'tlacitko', prahB = 0.2, cekaB: string | null = null, potlacenoB: string | null = null, zadostB = 0;
+// plynulý zoom gesty (B5 k2, D3b): fronta kroků kolečka a cíl sevření, které snímek rozloží po nejvýš MAX_POMER_SNIMKU; zoomSnimku =
+// měřítko před a po kroku gesta v posledním snímku (volba B otevírá jen přiblížením gesta přes práh)
+let frontaZoomu: { ln: number; x: number; y: number }[] = [], cilSevreni: { k: number; mx: number; my: number; sk: number; sx: number; sy: number; px: number; py: number } | null = null,
+	zoomSnimku: { k0: number; k1: number } | null = null;
 // --- pomocné ---
+// hash32 a odchylka zůstávají deklarované tady, ne importem: harnessy (tests/harness-b3b/vypocty.cjs, b8, b10 …) spouštějí
+// deklarace funkcí z těla vytvorMapu izolovaně ve vm bez importů. Totéž počítá odchylka v poznamka/kresleni2d.ts pro dendrit;
+// shodu pro vault hlídá otisk kreslení D4 v tests/validace-nm-2d.sh.
 function hash32(text: string) {
 	let h = 2166136261;
 	for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -729,7 +768,15 @@ function prizpusobPohled() {
 	kFit = pohled.k;
 	fitObrazovka = [minX, minY, maxX, maxY];
 }
-function omezK(k: number) { return Math.min(kFit * 6000, Math.max(kFit * 0.4, k)); }
+// dolní mez zoomu vaultu je kFit * 0.4; při otevřené Note map smí pohled až k měřítku jejího záběru (kOtevreni), které je pod mezí
+// vaultu, když je volný pás vedle panelu hostitele malý - jinak by mez vrátila obal Note map pod panel. Zavřená Note map = mez vaultu (D4).
+// typeof: testy vyřezávají omezK ze zdroje bez stavu Note map
+function omezK(k: number) {
+	const dolni = typeof poznamka !== 'undefined' && poznamka ? Math.min(kFit * 0.4, poznamka.kOtevreni) : kFit * 0.4;
+	// horní mez s otevřenou Note map (B5): aspoň na věty (220 % = 5,2 × záběr) s rezervou, i když je poznámka v mapě vaultu drobná
+	const horni = typeof poznamka !== 'undefined' && poznamka ? Math.max(kFit * 6000, poznamka.kOtevreni * MAX_PRIBLIZENI_POZNAMKY) : kFit * 6000;
+	return Math.min(horni, Math.max(dolni, k));
+}
 function priblizK(bodX: number, bodY: number, faktor: number) {
  if (typeof rucniHistorie === 'function') rucniHistorie();
 	const k = omezK(pohled.k * faktor), skutecny = k / pohled.k;
@@ -928,50 +975,12 @@ function kresliSbalenou(c: CanvasRenderingContext2D, sx: number, sy: number, r: 
 }
 // Větev jako dendrit: zúžený tah podél bezierovy křivky, která se po délce zvlní (amplituda roste s délkou, na koncích
 // mizí; tvar drží hash cesty, takže se mezi načteními nemění). Vzdálené větve jsou slabší a s širším, měkčím okrajem.
+// Kreslení dendritu je sdílené s Note map (kresliDendrit v poznamka/kresleni2d.ts); tady jen body, směry a tloušťky uzlů vaultu.
 function kresliVetev(c: CanvasRenderingContext2D, a: number, b: number, alfa: number) {
 	const sa = meritkoZ(a), sb = meritkoZ(b), jas = jasZ(b);
 	const [ax, ay] = naObrazovku(px[a], py[a], sa);
 	const [bx, by] = naObrazovku(px[b], py[b], sb);
-	const delka = Math.hypot(bx - ax, by - ay);
-	if (delka < 0.5) return;
-	const ua = a === 0 ? Math.atan2(by - ay, bx - ax) : smer[a], ub = smer[b];
-	const c1x = ax + Math.cos(ua) * delka * 0.38, c1y = ay + Math.sin(ua) * delka * 0.38;
-	const c2x = bx - Math.cos(ub) * delka * 0.3, c2y = by - Math.sin(ub) * delka * 0.3;
-	const kusu = Math.min(MAX_KUSU_VETVE, Math.max(6, Math.round(delka / 14)));
-	const amplituda = delka * 0.05 * (1 + 0.4 * odchylka(cesta[b], 'vlna'));
-	const vln = (1.5 + odchylka(cesta[b], 'frekvence') * 0.5) * Math.PI * 2, faze = odchylka(cesta[b], 'faze') * Math.PI;
-	const bodX = vetevX, bodY = vetevY, normX = vetevNx, normY = vetevNy;
-	for (let s = 0; s <= kusu; s++) {
-		const t = s / kusu, mt = 1 - t;
-		const x = mt * mt * mt * ax + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t * t * t * bx;
-		const y = mt * mt * mt * ay + 3 * mt * mt * t * c1y + 3 * mt * t * t * c2y + t * t * t * by;
-		let dx = 3 * mt * mt * (c1x - ax) + 6 * mt * t * (c2x - c1x) + 3 * t * t * (bx - c2x);
-		let dy = 3 * mt * mt * (c1y - ay) + 6 * mt * t * (c2y - c1y) + 3 * t * t * (by - c2y);
-		const n = Math.hypot(dx, dy) || 1; dx /= n; dy /= n;
-		const vlna = amplituda * Math.sin(t * Math.PI) * Math.sin(t * vln + faze);
-		bodX[s] = x - dy * vlna; bodY[s] = y + dx * vlna; normX[s] = -dy; normY[s] = dx;
-	}
-	const w1 = Math.min(28, Math.max(0.5, tloustka[b] * pohled.k * sb));
-	const w0 = Math.min(34, Math.max(w1, Math.min(tloustka[a] * pohled.k * sa * 0.85, w1 * 1.8)));
-	c.strokeStyle = barva[b];
-	const polylinie = () => { c.beginPath(); c.moveTo(bodX[0], bodY[0]); for (let s = 1; s <= kusu; s++) c.lineTo(bodX[s], bodY[s]); };
-	if (w0 < 2.2) {
-		c.globalAlpha = alfa * 0.55 * jas;
-		c.lineWidth = w1;
-		polylinie(); c.stroke();
-		return;
-	}
-	// zúžený tah jako výplň mezi dvěma odsazenými křivkami (úseky s kulatými konci dělaly v aditivním režimu korálky)
-	c.fillStyle = barva[b];
-	c.globalAlpha = alfa * 0.6 * jas;
-	c.beginPath();
-	for (let s = 0; s <= kusu; s++) { const w = (w0 + (w1 - w0) * s / kusu) / 2; c.lineTo(bodX[s] + normX[s] * w, bodY[s] + normY[s] * w); }
-	for (let s = kusu; s >= 0; s--) { const w = (w0 + (w1 - w0) * s / kusu) / 2; c.lineTo(bodX[s] - normX[s] * w, bodY[s] - normY[s] * w); }
-	c.closePath(); c.fill();
-	c.beginPath(); c.arc(ax, ay, w0 / 2, 0, Math.PI * 2); c.fill();
-	c.globalAlpha = alfa * 0.14 * (1 + (1 - jas) * 1.5);
-	c.lineWidth = w0 * 2.6 * (1 + (1 - jas) * 0.8);
-	polylinie(); c.stroke();
+	kresliDendrit(c, dendrit, ax, ay, a === 0 ? null : smer[a], bx, by, smer[b], tloustka[a] * pohled.k * sa, tloustka[b] * pohled.k * sb, barva[b], alfa, jas, cesta[b]);
 }
 
 // --- závislosti mezi viditelnými uzly ---
@@ -1259,6 +1268,8 @@ function letZPanelu(i: number, zpet = false) {
  letNa(i, true);
 }
 function vyber(i: number) {
+ // výběr jiného uzlu (hledání, panel) Note map zavře bez návratu pohledu
+ if (typeof poznamka !== 'undefined' && poznamka && i !== poznamka.uzel) zavriPoznamku(false);
  zavriMenuPanelu();
  if (i < 0) historiePanelu.length = 0;
 	vybrany = i;
@@ -1293,6 +1304,7 @@ function naplnPanel() {
 	sbalit.hidden = !slozka || i === 0;
 	sbalit.textContent = sbalene.has(cesta[i]) ? texty.rozbalit : texty.sbalit;
 	prvek('panel-obsidian').hidden = slozka || (typeof tagy !== 'undefined' && i >= pocet);
+	if (typeof naplnPanelPoznamky === 'function') naplnPanelPoznamky(i);
 }
 function prepniSbaleni(i: number) {
 	if (typ[i] !== 0 || i === 0) return;
@@ -1304,6 +1316,308 @@ function prepniSbaleni(i: number) {
 function ulozSbalene() { uloz(KLIC.sbalene, JSON.stringify([...sbalene])); }
 // otevření poznámky dělá hostitel z původní cesty (plugin: vault.getAbstractFileByPath + openFile), žádné URI
 function otevriVObsidianu(i: number) { if (i < pocet && volby.otevri) volby.otevri(cesta[i]); }
+
+// --- Note map (B3): poznámka rozbalená na místě nad ztlumeným vaultem ---
+// Rozložení je v jednotkách (poznamka/rozlozeni.ts); do světa vaultu je převádí sPoz tak, aby nejvzdálenější uzel ležel
+// POLOMER_POZNAMKY světových jednotek od bodu poznámky. Vault zůstává v původních souřadnicích, jen ztlumený; zavření vrátí
+// pohled a výběr z doby otevření, takže souřadnice vaultu jsou zase jako bez Note map (D4).
+const POLOMER_POZNAMKY = 60, ZABER_POZNAMKY = 0.6;
+// Plynulý ponor (B5, D3b): lety Note map (otevření, přepínače úrovní, návrat) mění měřítko nejvýš MAX_POMER_SNIMKU za snímek a jejich
+// kotva se po plátně posouvá lineárně; harness měří poměr sousedních snímků proti 1,2 (rezerva na zaokrouhlení času snímku).
+const MAX_POMER_SNIMKU = 1.12, TRVANI_PONORU = 750;
+// úrovně sémantického zoomu pro přepínače Headings / Bullets / Sentences (z jako v kresleni2d: 0,42 = otevření; maketa D 42/90/220 %)
+const UROVNE_ZOOMU = [0.42, 0.9, 2.2] as const;
+// strop přiblížení s otevřenou Note map vůči záběru (2,2 / 0,42 ≈ 5,2 × pro věty, dvojnásobná rezerva)
+const MAX_PRIBLIZENI_POZNAMKY = 12;
+// volba B (#13, #20): nabídka prahu v Nastavení a výchozí hodnota (P: ~odhad z harnessu B5, doladí přejímka C4); výnor pod
+// HYSTEREZE_B × práh Note map zavře, aby se na hraně prahu neotvírala a nezavírala při každém kroku kolečka
+// (tytéž hodnoty drží nastavení pluginu src/settings.ts PRAHY_POZNAMKY, uložená jiná hodnota se tam zahodí)
+const PRAHY_B = ['0.1', '0.15', '0.2', '0.3', '0.45'] as const, VYCHOZI_PRAH_B = '0.2', HYSTEREZE_B = 0.8;
+// záběr: obal Note map (s rezervou na popisky) do ZABER_POZNAMKY volné plochy, střed obalu do jejího středu. Volná plocha = plátno
+// bez okrajů, které zakrývá hostitel (zakrytoNoteMap), i když je úzká: místo pro ni uvolňuje hostitel (web omezí výšku panelu), malý pás
+// jádro vyplní i pod dolní mezí zoomu vaultu (omezK).
+// Jen když okraje v ose nenechají ani 1 px, pás v ní není a záběr bere celou osu.
+// volná plocha Note map [x0, y0, x1, y1] (px): plátno bez okrajů zakrytých hostitelem; záběr do ní míří a popisky se drží v ní
+function volnaPlochaPoznamky(): [number, number, number, number] {
+	const zakryto = volby.zakrytoNoteMap?.() ?? null, okraj = (h: unknown) => (typeof h === 'number' && Number.isFinite(h) && h > 0 ? h : 0);
+	let vlevo = okraj(zakryto?.vlevo), nahore = okraj(zakryto?.nahore), vpravo = okraj(zakryto?.vpravo), dole = okraj(zakryto?.dole);
+	if (sirka - vlevo - vpravo < 1) vlevo = vpravo = 0;
+	if (vyska - nahore - dole < 1) nahore = dole = 0;
+	return [vlevo, nahore, sirka - vpravo, vyska - dole];
+}
+function zaberPoznamky(u: number, roz: RozlozeniNoteMap, sPoz: number): Pohled {
+	const [vlevo, nahore, px1, py1] = volnaPlochaPoznamky();
+	const w = px1 - vlevo, h = py1 - nahore, sU = meritkoZ(u), [x0, y0, x1, y1] = roz.obal;
+	// jen horní mez: záběr smí pod dolní mez vaultu (malý pás), jinak by obal přesáhl pás pod panel; omezK ho pak drží přes kOtevreni
+	const k = Math.min(kFit * 6000, w * ZABER_POZNAMKY / ((x1 - x0) * sPoz * sU), h * ZABER_POZNAMKY / ((y1 - y0) * sPoz * sU));
+	return { k, x: vlevo + w / 2 - (px[u] + (x0 + x1) / 2 * sPoz) * k, y: nahore + h / 2 - (py[u] + (y0 + y1) / 2 * sPoz) * k };
+}
+// bezLetu (volba B): pohled zůstane, kde ho nechalo přiblížení; Note map vyroste z listu a měřítko z dál plyne s pohledem
+function otevriPoznamku(cestaPoznamky: string, strom: StromPoznamky, bezLetu = false): boolean {
+	if (zniceno || !ladeni.pripraveno || !fitHotov || pozastaveno || pohled3dAktivni) return false;
+	const u = cesta.indexOf(cestaPoznamky);
+	if (u < 0 || u >= pocet || typ[u] !== 1 || !strom || !Array.isArray(strom.uzly) || !strom.uzly.length) return false;
+	ukonciHistorii();   // přehrávání historie skryje body; Note map ho ukončí jako ruční navigace
+	const stavPred = poznamka ? poznamka.stavPred : stavPohledu();
+	if (vybrany !== u) vyber(u);
+	prerusLet();
+	const roz = rozlozNoteMap(strom), n = strom.uzly.length;
+	const sPoz = POLOMER_POZNAMKY / Math.max(1, roz.polomer);
+	const letOtevreni: Let2d = { od: { ...pohled }, cil: { ...pohled }, start: performance.now(), trvani: TRVANI_PONORU, poTe: () => aktualizujCelek(), maxLn: Math.log(MAX_POMER_SNIMKU) };
+	poznamka = { uzel: u, cesta: cestaPoznamky, strom, roz, sPoz, kOtevreni: pohled.k, stavPred, letOtevreni, letPonoru: null, navrat: false, vybranyUzel: -1, bodX: new Float64Array(n), bodY: new Float64Array(n), vysledek: null };
+	if (strom.hlaska) volby.upozorni?.(textyNoteMap.stropUzlu(strom.hlaska.uzlu, strom.hlaska.strop));
+	naplnPanel();
+	// ovládání úrovní je v panelu: ukázat ho před hostitelem, ať záběr počítá s výškou panelu (z do prvního snímku přibližně)
+	aktualizujOvladaniPoznamky(prahyZoomu().otevreni);
+	volby.otevrenaPoznamka?.(strom);
+	// záběr až po hostiteli: jeho panel s textem poznámky už leží nad mapou a zakrytá plocha se do záběru nepočítá
+	letOtevreni.cil = zaberPoznamky(u, roz, sPoz);
+	poznamka.kOtevreni = letOtevreni.cil.k;
+	if (bezLetu) { zneplatniStatiku(); return true; }
+	// kotva = střed obalu Note map: z listu ve vaultu plynule do středu volné plochy
+	letOtevreni.kotva = [px[u] + (roz.obal[0] + roz.obal[2]) / 2 * sPoz, py[u] + (roz.obal[1] + roz.obal[3]) / 2 * sPoz];
+	let_ = letOtevreni;
+	zneplatniStatiku();
+	return true;
+}
+// Ponor na úroveň sémantického zoomu (přepínače Headings / Bullets / Sentences): let s kotvou na vybraný uzel Note map (jinak bod
+// ve středu volné plochy), který skončí ve středu volné plochy při z = UROVNE_ZOOMU[uroven]
+function ponorNaUroven(uroven: number) {
+	const p = poznamka;
+	if (!p || p.navrat || pozastaveno || !(uroven >= 0 && uroven < UROVNE_ZOOMU.length)) return;
+	if (typeof rucniHistorie === 'function') rucniHistorie();
+	prerusLet();
+	if (poznamka !== p) return;
+	const sU = meritkoZ(p.uzel), cx = sirka / 2, cy = vyska / 2, [x0, y0, x1, y1] = volnaPlochaPoznamky(), fx = (x0 + x1) / 2, fy = (y0 + y1) / 2;
+	const k = omezK(p.kOtevreni * UROVNE_ZOOMU[uroven] / prahyZoomu().otevreni);
+	// bod plátna (fx, fy) před perspektivou (naObrazovku): L = c + (f - c) / s, svět = (L - posun) / k
+	const lx = cx + (fx - cx) / sU, ly = cy + (fy - cy) / sU;
+	const j = p.vybranyUzel;
+	const kotva: [number, number] = j >= 0 ? [px[p.uzel] + p.roz.x[j] * p.sPoz, py[p.uzel] + p.roz.y[j] * p.sPoz] : [(lx - pohled.x) / pohled.k, (ly - pohled.y) / pohled.k];
+	const cil = { k, x: lx - kotva[0] * k, y: ly - kotva[1] * k };
+	p.letPonoru = let_ = { od: { ...pohled }, cil, start: performance.now(), trvani: TRVANI_PONORU, poTe: () => aktualizujCelek(), kotva, maxLn: Math.log(MAX_POMER_SNIMKU) };
+	pozadujSnimek();
+}
+// Esc, Back to vault a tlačítko Zavřít Note map: plynulý let zpět na pohled z doby otevření, pak zavření s obnovou pohledu i výběru.
+// Přerušený návrat (kolečko, gesto) Note map zavře na místě a vrátí jen výběr. Druhé Esc během návratu ho dokončí hned.
+function navratDoVaultu() {
+	const p = poznamka;
+	if (!p) return;
+	const stav = p.stavPred, i = stav && stav.vybrany !== null ? cesta.indexOf(stav.vybrany) : -1;
+	if (p.navrat || !stav || (stav.vybrany !== null && i < 0) || pozastaveno) { zavriPoznamku(); return; }
+	if (typeof rucniHistorie === 'function') rucniHistorie();
+	prerusLet();
+	if (poznamka !== p) return;
+	const cil = pohledZeStavu(stav, i);
+	p.navrat = true;
+	const navrat: Let2d = { od: { ...pohled }, cil, start: performance.now(), trvani: TRVANI_PONORU, kotva: [px[p.uzel], py[p.uzel]], maxLn: Math.log(MAX_POMER_SNIMKU),
+		poTe: () => {
+			if (poznamka !== p) return;
+			if (pohled.k === cil.k && pohled.x === cil.x && pohled.y === cil.y) { zavriPoznamku(); return; }
+			zavriPoznamku(false);
+			vyber(i);
+		} };
+	p.letPonoru = let_ = navrat;
+	pozadujSnimek();
+}
+// přepínače úrovní a ukazatel přiblížení podle z právě kreslené Note map (DOM se mění jen při změně)
+function aktualizujOvladaniPoznamky(z: number | null) {
+	const ovladani = prvky.get('notemap-ovladani');
+	if (!ovladani) return;
+	// třída panelu výběru s otevřenou Note map: kompaktní rozvržení v úzkém kontejneru (styles.css), se zavřenou Note map žádná (D4)
+	const panel = prvky.get('panel');
+	if (z === null) { ovladani.hidden = true; panel?.classList.remove('s-notemap'); return; }
+	if (ovladani.hidden) { ovladani.hidden = false; panel?.classList.add('s-notemap'); }
+	// prahy jako popisky v kresleni2d (popisekViditelny, tolerance plovoucí čárky na úrovni přepínače)
+	const p = prahyZoomu(), zapnuto = [true, z >= p.text - 1e-9, z >= p.vety - 1e-9];
+	zapnuto.forEach((on, uroven) => { const b = prvky.get(`notemap-uroven-${uroven}`); if (b && b.getAttribute('aria-pressed') !== String(on)) b.setAttribute('aria-pressed', String(on)); });
+	const zoom = prvky.get('notemap-zoom'), text = `${Math.round(z * 100)} %`;
+	if (zoom && zoom.textContent !== text) zoom.textContent = text;
+}
+
+// --- volba B (B5): Note map přiblížením ---
+function vstupBAktivni() {
+	return vstupPoznamky === 'zoom' && !jeTelefon() && !!volby.nactiStrom && !pohled3dAktivni && fitHotov && !pozastaveno && !historie;
+}
+// průměr Note map poznámky u na plátně jako podíl kratší strany plochy (z poloměru POLOMER_POZNAMKY, bez stromu: ten se ještě nenačetl)
+function pomerPrumeru(u: number) { return (2 * POLOMER_POZNAMKY * pohled.k * meritkoZ(u)) / Math.max(1, Math.min(sirka, vyska)); }
+// poznámka pro volbu B: vybraná, když leží blízko středu plochy, jinak nejbližší viditelná poznámka ke středu (do 30 % kratší strany)
+function kandidatB() {
+	const cx = sirka / 2, cy = vyska / 2, dosah = Math.min(sirka, vyska) * 0.3;
+	const odStredu = (i: number) => { const xy = naObrazovku(px[i], py[i], meritkoZ(i)); return Math.hypot(xy[0] - cx, xy[1] - cy); };
+	if (vybrany >= 0 && vybrany < pocet && typ[vybrany] === 1 && odStredu(vybrany) <= dosah && kotvaSbaleni(vybrany) === vybrany) return vybrany;
+	let nej = -1, nejD = dosah;
+	for (let i = 0; i < pocet; i++) { if (typ[i] !== 1) continue; const d = odStredu(i); if (d <= nejD && kotvaSbaleni(i) === i) { nejD = d; nej = i; } }
+	return nej;
+}
+// volá snímek před kreslením: když přiblížení gestem (kolečko, sevření; krokZoomu v tomtéž snímku) překročí práh u kandidáta,
+// načte strom (až teď, soubor obsahu na webu) a otevře Note map bez letu; výnor pod hysterezi ji zavře na místě. Posun na jinou
+// poznámku při stejném měřítku, let ani obnovený pohled nad prahem načtení nespustí (B5 k2). Během letu nic (let řídí Note map sám).
+// Po načtení se vstup ověří znovu: poznámka musí být pořád kandidát, volba B platná, bez letu a nad hysterezí. Překročení prahu
+// u jiné poznámky během čekání nahradí čekající požadavek (B5 k3): nové zadostB zneplatní pozdní výsledek starého.
+function kontrolaVstupuB() {
+	if (!vstupBAktivni() || let_) return;
+	if (poznamka) {
+		if (!poznamka.navrat && pomerPrumeru(poznamka.uzel) < prahB * HYSTEREZE_B) zavriPoznamku(false);
+		return;
+	}
+	const u = kandidatB();
+	if (u < 0) { potlacenoB = null; return; }
+	const pomer = pomerPrumeru(u);
+	if (potlacenoB !== null) { if (potlacenoB !== cesta[u] || pomer < prahB * HYSTEREZE_B) potlacenoB = null; else return; }
+	if (pomer < prahB || cekaB === cesta[u]) return;
+	// překročení přiblížením: v tomto snímku krok gesta zvětšil měřítko a před ním byl kandidát pod prahem (poměr je úměrný k)
+	const z = zoomSnimku;
+	if (!z || !(z.k1 > z.k0) || pomer * (z.k0 / z.k1) >= prahB) return;
+	const nactiStrom = volby.nactiStrom!, cil = cesta[u], zadost = ++zadostB;
+	cekaB = cil;
+	Promise.resolve().then(() => nactiStrom(cil)).then(
+		(strom) => {
+			if (zadost !== zadostB) return;
+			cekaB = null;
+			if (zniceno || poznamka || let_ || !vstupBAktivni() || potlacenoB === cil) return;
+			const i = cesta.indexOf(cil);
+			if (i >= 0 && kandidatB() === i && pomerPrumeru(i) >= prahB * HYSTEREZE_B) otevriPoznamku(cil, strom, true);
+		},
+		(chyba: unknown) => { if (zadost !== zadostB) return; cekaB = null; potlacenoB = cil; volby.upozorni?.(String((chyba as Error)?.message ?? chyba)); },
+	);
+}
+function nactiVolbyPoznamky() {
+	vstupPoznamky = nacti(KLIC.vstupPoznamky) === 'zoom' ? 'zoom' : 'tlacitko';
+	const prah = nacti(KLIC.prahPoznamky);
+	prahB = Number((PRAHY_B as readonly string[]).includes(prah ?? '') ? prah : VYCHOZI_PRAH_B);
+}
+// obnovit = false: výběr jiného uzlu nebo poznámka zmizela z dat - pohled zůstane, jak je. Úvodní let Note map se zastaví
+// vždy (jiný let, třeba letNa z hledání, zůstane): jinak by po zavření dál přibližoval vault k poznámce.
+function zavriPoznamku(obnovit = true) {
+	if (!poznamka) return;
+	const stav = poznamka.stavPred;
+	if (let_ === poznamka.letOtevreni) let_ = null;
+	if (let_ && let_ === poznamka.letPonoru) let_ = null;
+	// volba B: zavřená poznámka se znovu otevře přiblížením až po výnoru pod hysterezi (Esc nad prahem ji jinak hned otevře znovu)
+	if (vstupPoznamky === 'zoom') potlacenoB = poznamka.cesta;
+	poznamka = null;
+	aktualizujOvladaniPoznamky(null);
+	volby.otevrenaPoznamka?.(null);
+	// uložený výběr, který mezitím zmizel z dat, pohled neobnoví: panel se aspoň přepne do stavu bez Note map
+	if (!(obnovit && stav && pouzijStavPohledu(stav, false))) naplnPanel();
+	zneplatniStatiku();
+}
+function nastavStromPoznamky(strom: StromPoznamky) {
+	if (!poznamka || !strom || strom.cesta !== poznamka.cesta || !Array.isArray(strom.uzly) || !strom.uzly.length) return;
+	const n = strom.uzly.length;
+	poznamka.strom = strom; poznamka.roz = rozlozNoteMap(strom);
+	poznamka.bodX = new Float64Array(n); poznamka.bodY = new Float64Array(n);
+	if (poznamka.vybranyUzel >= n) poznamka.vybranyUzel = -1;
+	naplnPanel();
+	volby.otevrenaPoznamka?.(strom);
+	pozadujSnimek();
+}
+function poznamkaPoPrestavbe() {
+	const i = cesta.indexOf(poznamka!.cesta);
+	if (i >= 0 && i < pocet && typ[i] === 1) { poznamka!.uzel = i; return; }
+	zavriPoznamku(false);
+	volby.upozorni?.(textyNoteMap.zmizela);
+}
+function vyberUzelPoznamky(j: number, hlasit = true) {
+	if (!poznamka) return;
+	poznamka.vybranyUzel = j >= 0 && j < poznamka.strom.uzly.length ? j : -1;
+	naplnPanel();
+	if (hlasit) volby.vybranUzelPoznamky?.(poznamka.vybranyUzel >= 0 ? poznamka.strom.uzly[poznamka.vybranyUzel] : null);
+	pozadujSnimek();
+}
+function vyberRadek(radek: number) {
+	if (!poznamka) return;
+	let nalez = -1;
+	poznamka.strom.uzly.forEach((uzel, j) => { if (j > 0 && uzel.radekOd <= radek && radek <= uzel.vlastniDo) nalez = j; });   // preorder: poslední shoda je nejhlubší
+	vyberUzelPoznamky(nalez, false);
+}
+function zasahPoznamky(x: number, y: number) { return poznamka && poznamka.vysledek ? zasahNoteMap(poznamka.vysledek, x, y) : -1; }
+function kresliPoznamku() {
+	const p = poznamka!, u = p.uzel, sU = meritkoZ(u), n = p.strom.uzly.length;
+	for (let j = 0; j < n; j++) { const xy = naObrazovku(px[u] + p.roz.x[j] * p.sPoz, py[u] + p.roz.y[j] * p.sPoz, sU); p.bodX[j] = xy[0]; p.bodY[j] = xy[1]; }
+	// ztlumené okolí: stejné závoj jako u výběru (kresliVyber), vault zůstává pod ním vidět
+	ctx.globalCompositeOperation = 'source-over';
+	ctx.globalAlpha = 1;
+	if (ladeniPrepinace.ztlumeniPoznamky) { ctx.fillStyle = 'rgba(4,6,16,0.8)'; ctx.fillRect(0, 0, sirka, vyska); }
+	p.vysledek = kresliNoteMapu(ctx, { strom: p.strom, roz: p.roz, bodX: p.bodX, bodY: p.bodY, m: p.sPoz * pohled.k * sU, priblizeni: pohled.k / p.kOtevreni,
+		barvy: barvyPoznamky(), sirka, vyska, plochaPopisku: volnaPlochaPoznamky(), vybrany: p.vybranyUzel, buf: dendrit, sirkaTextu });
+	aktualizujOvladaniPoznamky(p.vysledek.z);
+	ctx.globalAlpha = 1;
+	ctx.globalCompositeOperation = 'source-over';
+}
+// barvy hlavních větví: paleta, za ní tatáž paleta s odstínem posunutým o 40° a tmavší (pravidlo makety D)
+function barvyPoznamky() { const barvy = PALETY[paletaIdx].barvy; return [...barvy, ...barvy.map((b) => odstin(b, 40, -0.1))]; }
+// tlačítko jen u poznámky (typ 1) ve 2D a s hostitelem, který strom dodá; text vybraného uzlu jen přes textContent
+function naplnPanelPoznamky(i: number) {
+	const tlacitko = prvky.get('panel-notemap'), uzelEl = prvky.get('panel-uzel');
+	if (!tlacitko || !uzelEl) return;
+	const otevrena = poznamka !== null && poznamka.uzel === i;
+	tlacitko.hidden = !(i < pocet && typ[i] === 1) || pohled3dAktivni || !(otevrena || volby.nactiStrom);
+	tlacitko.textContent = otevrena ? textyNoteMap.zavritNoteMap : textyNoteMap.noteMap;
+	tlacitko.setAttribute('aria-pressed', String(otevrena));
+	const uzel = otevrena && poznamka!.vybranyUzel >= 0 ? poznamka!.strom.uzly[poznamka!.vybranyUzel] : null;
+	uzelEl.hidden = !uzel;
+	uzelEl.textContent = uzel ? uzel.text : '';
+}
+// × a Zrušit výběr s otevřenou Note map: nejdřív vrátí pohled a výběr z doby otevření, pak výběr zruší
+function zrusVyber() {
+	if (poznamka) zavriPoznamku();
+	vyber(-1);
+}
+function prepniPoznamku() {
+	if (vybrany < 0 || vybrany >= pocet || typ[vybrany] !== 1) return;
+	if (poznamka && poznamka.uzel === vybrany) { navratDoVaultu(); return; }
+	const nactiStrom = volby.nactiStrom, cil = cesta[vybrany];
+	if (!nactiStrom) return;
+	Promise.resolve().then(() => nactiStrom(cil)).then(
+		(strom) => { if (!zniceno && vybrany >= 0 && cesta[vybrany] === cil) otevriPoznamku(cil, strom); },
+		(chyba: unknown) => { volby.upozorni?.(String((chyba as Error)?.message ?? chyba)); },
+	);
+}
+function napojPoznamku() {
+	pripravNastaveniPoznamky();
+	const tlacitko = prvky.get('panel-notemap');
+	if (tlacitko) naslouchej(tlacitko, 'click', () => prepniPoznamku());
+	const zpet = prvky.get('notemap-zpet');
+	if (zpet) naslouchej(zpet, 'click', () => navratDoVaultu());
+	for (let uroven = 0; uroven < UROVNE_ZOOMU.length; uroven++) {
+		const b = prvky.get(`notemap-uroven-${uroven}`);
+		if (b) naslouchej(b, 'click', () => ponorNaUroven(uroven));
+	}
+	const vstup = prvky.get('notemap-vstup') as HTMLSelectElement | undefined, prah = prvky.get('notemap-prah') as HTMLSelectElement | undefined;
+	if (vstup) naslouchej(vstup, 'change', () => { vstupPoznamky = vstup.value === 'zoom' ? 'zoom' : 'tlacitko'; uloz(KLIC.vstupPoznamky, vstupPoznamky); potlacenoB = null; pozadujSnimek(); });
+	if (prah) naslouchej(prah, 'change', () => { if ((PRAHY_B as readonly string[]).includes(prah.value)) { prahB = Number(prah.value); uloz(KLIC.prahPoznamky, prah.value); pozadujSnimek(); } });
+}
+// pole Nastavení pro Note map: na telefonu volbu B (a její práh) nenabízí vůbec (drill #18); jinak hodnoty podle voleb
+function pripravNastaveniPoznamky() {
+	const prah = prvky.get('notemap-prah') as HTMLSelectElement | undefined;
+	if (jeTelefon()) {
+		for (const klic of ['notemap-vstup-pole', 'notemap-prah-pole', 'notemap-vstup', 'notemap-prah']) { prvky.get(klic)?.remove(); prvky.delete(klic); }
+		return;
+	}
+	if (prah && !prah.options.length) for (const hodnota of PRAHY_B) { const o = vytvorPrvek(dokument, 'option'); o.value = hodnota; o.textContent = `${Math.round(Number(hodnota) * 100)} %`; prah.append(o); }
+	aktualizujNastaveniPoznamky();
+}
+function aktualizujNastaveniPoznamky() {
+	const vstup = prvky.get('notemap-vstup') as HTMLSelectElement | undefined, prah = prvky.get('notemap-prah') as HTMLSelectElement | undefined;
+	if (vstup) vstup.value = vstupPoznamky;
+	if (prah) prah.value = String(PRAHY_B.find((h) => Number(h) === prahB) ?? VYCHOZI_PRAH_B);
+}
+function ladeniPoznamky() {
+	if (!poznamka) return { otevrena: false };
+	const p = poznamka, v = p.vysledek;
+	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+	for (const b of v ? v.body : []) { x0 = Math.min(x0, b.x - b.r); y0 = Math.min(y0, b.y - b.r); x1 = Math.max(x1, b.x + b.r); y1 = Math.max(y1, b.y + b.r); }
+	for (const o of v ? v.popisky : []) { x0 = Math.min(x0, o.x0); y0 = Math.min(y0, o.y0); x1 = Math.max(x1, o.x1); y1 = Math.max(y1, o.y1); }
+	return {
+		otevrena: true, cesta: p.cesta, uzel: p.uzel, uzlu: p.strom.uzly.length, vybranyUzel: p.vybranyUzel, z: v ? v.z : null, sPoz: p.sPoz, kOtevreni: p.kOtevreni,
+		pozice: [Array.from(p.roz.x), Array.from(p.roz.y)], body: v ? v.body.map((b) => ({ ...b })) : [], popisky: v ? v.popisky.map((o) => ({ ...o })) : [], vynechano: v ? v.vynechano : 0,
+		obalPlatna: Number.isFinite(x0) ? [x0, y0, x1, y1] : null, druhy: p.strom.uzly.map((uzel) => uzel.druh), texty: p.strom.uzly.map((uzel) => uzel.text),
+		bodyVsech: [Array.from(p.bodX), Array.from(p.bodY)], rodicVetve: Array.from(p.roz.rodicVetve),
+		stavPred: p.stavPred ? { k: p.stavPred.k, x: p.stavPred.x, y: p.stavPred.y, vybrany: p.stavPred.vybrany } : null,
+	};
+}
 
 // --- dynamická vrstva: ztlumení, zvýrazněné vazby, impulzy ---
 function poziceUzlu(i: number) {
@@ -1452,6 +1766,7 @@ function alfaHistorie(i: number): number { return historie ? alfaRealne(historie
 function rucniHistorie() { if (!historie) return; historie.rucni = true; }
 function prepniHistorii() {
  if (historie) { ukonciHistorii(); return; }
+ if (typeof poznamka !== 'undefined' && poznamka) zavriPoznamku();
  const cerstvyVznik = volby.nactiVznik ? volby.nactiVznik() : zdrojovaData.vznik;
  if (!cerstvyVznik || !fitHotov) return;
  const ulozeny = stavPohledu(), zacatek = performance.now();
@@ -1577,6 +1892,9 @@ function snimek(cas: number) {
 	const zacatekSnimku = performance.now();
 	let dalsi = krokHistorie(cas);
 	if (let_) { dalsi = krokLetu(cas) || dalsi; }
+	// typeof: testy vyřezávají snímek ze zdroje bez stavu Note map
+	if (typeof krokZoomu === 'function' && krokZoomu()) dalsi = true;
+	if (typeof vstupPoznamky !== 'undefined' && vstupPoznamky === 'zoom') kontrolaVstupuB();
 	if (statikaSpinava) kresliStatiku();
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 	ctx.globalCompositeOperation = 'source-over';
@@ -1587,7 +1905,9 @@ function snimek(cas: number) {
   const nabeh = alfaHistorie(v.id);
   if (nabeh < 1) kresliZari(ctx, v.x, v.y, v.r * 4, barvaRgb[v.id], barva[v.id], true, Math.sin(nabeh * Math.PI));
  }
-	if (kresliVyber(cas)) dalsi = true;
+	// otevřená Note map nahrazuje vrstvu výběru: ztlumené okolí a strom poznámky
+	if (typeof poznamka !== 'undefined' && poznamka) kresliPoznamku();
+	else if (kresliVyber(cas)) dalsi = true;
 	if (kresliTagy2d(cas)) dalsi = true;
 	zmerSnimek(zacatekSnimku);
  posledniSnimekHistorieMs = performance.now() - zacatekSnimku;
@@ -1666,6 +1986,45 @@ function celek2d() {
 	let_ = { od: { ...pohled }, cil, start: performance.now(), trvani: 750, poTe: () => aktualizujCelek() };
 	pozadujSnimek();
 }
+// --- plynulý zoom gesty (B5 k2, D3b) ---
+// Při volbě B a s otevřenou Note map nemění kolečko ani sevření měřítko přímo: krok jde do fronty a snímek ho provede nejvýš
+// MAX_POMER_SNIMKU za snímek, kotva gesta (bod kolečka, bod pod prsty) zůstává na místě. Vstup A se zavřenou Note map = vault (D4).
+function plynulyZoom() { return (typeof poznamka !== 'undefined' && poznamka !== null) || vstupBAktivni(); }
+function zaradZoom(x: number, y: number, faktor: number) {
+	const ln = Math.log(faktor);
+	if (!Number.isFinite(ln) || ln === 0) return;
+	const posledni = frontaZoomu[frontaZoomu.length - 1];
+	// stejná kotva a směr: sloučit (kotva je bod plátna, priblizK ji drží na místě, takže pořadí kroků nehraje roli)
+	if (posledni && posledni.x === x && posledni.y === y && Math.sign(posledni.ln) === Math.sign(ln)) posledni.ln += ln;
+	else frontaZoomu.push({ ln, x, y });
+	pozadujSnimek();
+}
+function zrusPlynulyZoom() { frontaZoomu = []; cilSevreni = null; }
+// krok ve snímku: sevření (k cíli, kotva = bod pod prsty), pak fronta kolečka; celkem nejvýš ln(MAX_POMER_SNIMKU). true = zbývá.
+// Let má přednost: rozpracovaný zoom gesta zahodí (let gesto stejně přerušilo prerusLet, nový let je nový pokyn).
+function krokZoomu(): boolean {
+	zoomSnimku = null;
+	if (!frontaZoomu.length && !cilSevreni) return false;
+	if (let_ || pozastaveno) { zrusPlynulyZoom(); return false; }
+	const k0 = pohled.k, maxLn = Math.log(MAX_POMER_SNIMKU);
+	if (cilSevreni) {
+		const c = cilSevreni, k = Math.min(k0 * MAX_POMER_SNIMKU, Math.max(k0 / MAX_POMER_SNIMKU, c.k)), pomer = k / c.sk;
+		if (typeof rucniHistorie === 'function') rucniHistorie();
+		pohled = { k, x: c.mx - (c.sx - c.px) * pomer, y: c.my - (c.sy - c.py) * pomer };
+		if (k === c.k) cilSevreni = null;
+		zneplatniStatiku();
+	}
+	let zbyva = maxLn - Math.abs(Math.log(pohled.k / k0));
+	while (frontaZoomu.length && zbyva > 1e-12) {
+		const z = frontaZoomu[0], krok = Math.sign(z.ln) * Math.min(Math.abs(z.ln), zbyva), pred = pohled.k;
+		priblizK(z.x, z.y, Math.exp(krok));
+		z.ln -= krok; zbyva -= Math.abs(krok);
+		// mez omezK: zbytek kroku by nic nezměnil
+		if (Math.abs(z.ln) < 1e-9 || pohled.k === pred) frontaZoomu.shift();
+	}
+	if (pohled.k !== k0) zoomSnimku = { k0, k1: pohled.k };
+	return frontaZoomu.length > 0 || cilSevreni !== null;
+}
 function prerusLet() {
 	const preruseny = let_;
 	let_ = null;
@@ -1673,9 +2032,18 @@ function prerusLet() {
 	return preruseny;
 }
 function krokLetu(cas: number) {
-	const t = hladce(Math.min(1, (cas - let_!.start) / let_!.trvani));
-	const lnK = Math.log(let_!.od.k) + (Math.log(let_!.cil.k) - Math.log(let_!.od.k)) * t;
-	pohled = { k: Math.exp(lnK), x: let_!.od.x + (let_!.cil.x - let_!.od.x) * t, y: let_!.od.y + (let_!.cil.y - let_!.od.y) * t };
+	let t = hladce(Math.min(1, (cas - let_!.start) / let_!.trvani));
+	const rozsahLn = Math.log(let_!.cil.k) - Math.log(let_!.od.k);
+	// let Note map (B5): postup za snímek nejvýš maxLn v ln měřítka; vault lety (bez maxLn a kotvy) beze změny (D4)
+	if (let_!.maxLn !== undefined) { if (Math.abs(rozsahLn) > 0) t = Math.min(t, (let_!.u ?? 0) + let_!.maxLn / Math.abs(rozsahLn)); let_!.u = t; }
+	const lnK = Math.log(let_!.od.k) + rozsahLn * t;
+	const kotva = let_!.kotva;
+	if (kotva) {
+		// poloha kotvy před perspektivou (svět × k + posun) lineárně mezi začátkem a cílem; posun z ní a z měřítka snímku
+		const k = Math.exp(lnK), od = let_!.od, cil = let_!.cil;
+		const lx = kotva[0] * od.k + od.x + (kotva[0] * cil.k + cil.x - kotva[0] * od.k - od.x) * t, ly = kotva[1] * od.k + od.y + (kotva[1] * cil.k + cil.y - kotva[1] * od.k - od.y) * t;
+		pohled = { k, x: lx - kotva[0] * k, y: ly - kotva[1] * k };
+	} else pohled = { k: Math.exp(lnK), x: let_!.od.x + (let_!.cil.x - let_!.od.x) * t, y: let_!.od.y + (let_!.cil.y - let_!.od.y) * t };
 	statikaSpinava = true;
 	if (t >= 1) { pohled = { ...let_!.cil }; const hotovo = let_!.poTe; let_ = null; kresliStatiku(); hotovo(); return false; }
 	return true;
@@ -1686,7 +2054,18 @@ function krokLetu(cas: number) {
 // rozložení: jiný rozměr drží střed plochy nad týmž bodem mapy. Jinak otočené či natažené rozložení (srovnejOrientaci podle plochy:
 // uložený posun souřadnicím uzlů neodpovídá): výběr a měřítko zůstanou, vybraný uzel se hned vystředí, bez výběru se měřítko změní
 // kolem středu plochy 
-function pouzijStavPohledu(stav: StavPohledu) {
+// obnovit3d = false (zavření Note map): jen 2D pohled a výběr, kamera a režim 3D zůstanou, jak jsou
+// pohled, který obnoví stav (i = index stav.vybrany v datech, -1 = bez výběru) pro návrat z Note map (B5). Tentýž výpočet má
+// pouzijStavPohledu přímo v sobě: testy (b3f, b9-k2) ji vyřezávají ze zdroje samotnou, bez této funkce; změnu dělej v obou.
+function pohledZeStavu(stav: StavPohledu, i: number): Pohled {
+	const k = omezK(stav.k);
+	if ((stav.vyska > stav.sirka) !== otoceno || stav.natazeni !== natazeni) {
+		if (i >= 0) return i >= pocet ? cilTagu(bodyTagu[i - pocet], k) : { k, x: sirka / 2 - px[i] * k, y: vyska / 2 - py[i] * k };
+		return { k, x: sirka / 2 - (sirka / 2 - pohled.x) * (k / pohled.k), y: vyska / 2 - (vyska / 2 - pohled.y) * (k / pohled.k) };
+	}
+	return { k, x: stav.x + (sirka - stav.sirka) / 2, y: stav.y + (vyska - stav.vyska) / 2 };
+}
+function pouzijStavPohledu(stav: StavPohledu, obnovit3d = true) {
 	const i = stav.vybrany === null ? -1 : cesta.indexOf(stav.vybrany);
 	if (stav.vybrany !== null && i < 0) return false;
 	let_ = null;
@@ -1696,14 +2075,18 @@ function pouzijStavPohledu(stav: StavPohledu) {
 		else pohled = { k, x: sirka / 2 - (sirka / 2 - pohled.x) * (k / pohled.k), y: vyska / 2 - (vyska / 2 - pohled.y) * (k / pohled.k) };
 	} else pohled = { k, x: stav.x + (sirka - stav.sirka) / 2, y: stav.y + (vyska - stav.vyska) / 2 };
 	vyber(i);
-	rezimObnovy = stav.rezim ?? '2d';
-	kameraObnovy = stav.kamera3d ?? null;
-	if (pohled3d) { pohled3d.obnovKameru(kameraObnovy); nastavPohled(rezimObnovy, false, false); rezimObnovy = null; }
+	if (obnovit3d) {
+		rezimObnovy = stav.rezim ?? '2d';
+		kameraObnovy = stav.kamera3d ?? null;
+		if (pohled3d) { pohled3d.obnovKameru(kameraObnovy); nastavPohled(rezimObnovy, false, false); rezimObnovy = null; }
+	}
 	zneplatniStatiku();
 	return true;
 }
 function stavPohledu(): StavPohledu | null {
  if (typeof historie !== 'undefined' && historie) return historie.stav;
+ // s otevřenou Note map hostitel ukládá pohled vaultu z doby otevření (Zpět vrátí vault, ne přiblížení na poznámku)
+ if (typeof poznamka !== 'undefined' && poznamka && poznamka.stavPred) return poznamka.stavPred;
 	if (cekajiciPohled) return platnyStavPohledu(cekajiciPohled);
 	if (!fitHotov || !plochaPohledu[0] || !plochaPohledu[1]) return null;
 	return { x: pohled.x, y: pohled.y, k: pohled.k, sirka: plochaPohledu[0], vyska: plochaPohledu[1], natazeni, vybrany: vybrany >= 0 ? cesta[vybrany] : null, ...(pohled3dAktivni ? { rezim: '3d' as const, ...(pohled3d?.stavKamery() ? { kamera3d: pohled3d.stavKamery()! } : {}) } : {}) };
@@ -1942,11 +2325,12 @@ function naslouchej<K extends keyof GlobalEventHandlersEventMap>(cil: EventTarge
 function napojOvladani() {
 	const ukazatele = new Map<number, { x: number; y: number }>();
 	let tazeni = false, start: { x: number; y: number; px: number; py: number; prerusenyLet?: Let2d | null } | null = null, sevreni: { d: number; k: number; sx: number; sy: number; px: number; py: number } | null = null, posledniTap = { cas: 0, x: 0, y: 0, uzel: -1 };
-	zrusGesto = () => { posledniTap.cas = 0; ukazatele.clear(); start = null; sevreni = null; tazeni = false; platno.classList.remove('tahnu'); };   // pointerup po pauze pak nic nevybere
+	zrusGesto = () => { posledniTap.cas = 0; ukazatele.clear(); start = null; sevreni = null; tazeni = false; platno.classList.remove('tahnu'); if (typeof zrusPlynulyZoom === 'function') zrusPlynulyZoom(); };   // pointerup po pauze pak nic nevybere
 	naslouchej(platno, 'pointerdown', (e) => {
 		if (e.button !== 0) return;   // jen primární tlačítko: dotyk a hrot pera mají 0, pravé a prostřední myši i tlačítko pera ne (review B3d r2)
 		if (uOkrajeObrazovky(e)) return;   // okraj obrazovky nech Obsidianu (swipe panelů): bez zachycení, tažení i podržení
 		const prerusenyLet = prerusLet();   // gesto přebírá právě zobrazený pohled, bez dalšího kroku letu
+		if (typeof zrusPlynulyZoom === 'function') zrusPlynulyZoom();   // nové gesto začíná z právě zobrazeného pohledu (tažení počítá od start.px, zbytek kroku by ho posunul)
 		platno.setPointerCapture(e.pointerId);
 		const [x, y] = bodPlatna(e);
 		ukazatele.set(e.pointerId, { x, y });
@@ -1955,7 +2339,7 @@ function napojOvladani() {
 			start = { x, y, px: pohled.x, py: pohled.y, prerusenyLet };
 			tazeni = false;
 			zrusDrzeni();
-			casovacDrzeni = okno.setTimeout(() => { casovacDrzeni = null; tazeni = true; dvojitaAkce(zasah(x, y)); }, 550);
+			casovacDrzeni = okno.setTimeout(() => { casovacDrzeni = null; tazeni = true; if (!poznamka) dvojitaAkce(zasah(x, y)); }, 550);
 		} else if (ukazatele.size === 2) {
 			posledniTap.cas = 0;
 			zrusDrzeni();
@@ -1966,21 +2350,30 @@ function napojOvladani() {
 	});
 	naslouchej(platno, 'pointermove', (e) => {
 		if (!ukazatele.has(e.pointerId)) return;
-		const [x, y] = bodPlatna(e);
+		const [x, y] = bodPlatna(e), predchozi = ukazatele.get(e.pointerId)!;
 		ukazatele.set(e.pointerId, { x, y });
 		if (ukazatele.size === 2 && sevreni) {
 			const [a, b] = [...ukazatele.values()];
 			const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
 			rucniHistorie();
 			const k = omezK(sevreni.k * Math.pow(d / Math.max(1, sevreni.d), CITLIVOST_SEVRENI)), pomer = k / sevreni.k;
+			// volba B a otevřená Note map: cíl sevření provede snímek po krocích (krokZoomu), bod pod prsty zůstane pod prsty
+			if (typeof plynulyZoom === 'function' && plynulyZoom()) { cilSevreni = { k, mx, my, sk: sevreni.k, sx: sevreni.sx, sy: sevreni.sy, px: sevreni.px, py: sevreni.py }; pozadujSnimek(); return; }
 			pohled = { k, x: mx - (sevreni.sx - sevreni.px) * pomer, y: my - (sevreni.sy - sevreni.py) * pomer };
 			zneplatniStatiku();
 			return;
 		}
 		if (ukazatele.size === 1 && start) {
 			const dx = x - start.x, dy = y - start.y;
-			if (!tazeni && Math.hypot(dx, dy) > 5) { tazeni = true; posledniTap.cas = 0; zrusDrzeni(); platno.classList.add('tahnu'); }
-			if (tazeni) { if (typeof rucniHistorie === 'function') rucniHistorie(); pohled.x = start.px + dx; pohled.y = start.py + dy; zneplatniStatiku(); }
+			const zacina = !tazeni && Math.hypot(dx, dy) > 5;
+			if (zacina) { tazeni = true; posledniTap.cas = 0; zrusDrzeni(); platno.classList.add('tahnu'); }
+			if (tazeni) {
+				if (typeof rucniHistorie === 'function') rucniHistorie();
+				// plynulý zoom (B5 k2): tažení přírůstkem, ať nepřepíše posun, který mezitím udělal krok zoomu dojíždějící po sevření;
+				// první krok tažení a vault se vstupem A počítají od začátku gesta jako dřív (D4)
+				if (!zacina && typeof plynulyZoom === 'function' && plynulyZoom()) { pohled.x += x - predchozi.x; pohled.y += y - predchozi.y; } else { pohled.x = start.px + dx; pohled.y = start.py + dy; }
+				zneplatniStatiku();
+			}
 		}
 	});
 	const konec = (e: PointerEvent) => {
@@ -1989,14 +2382,27 @@ function napojOvladani() {
 		ukazatele.delete(e.pointerId);
 		zrusDrzeni();
 		platno.classList.remove('tahnu');
+		// konec sevření se zbytkem cíle: dojede ho fronta kolečka kolem posledního bodu pod prsty (zbylý prst táhne přírůstkem)
+		// (posun pod prsty se provede hned: měřítko nemění, kotva sevření je pak v posledním bodě pod prsty)
+		if (typeof cilSevreni !== 'undefined' && cilSevreni) {
+			const c = cilSevreni, pomer = pohled.k / c.sk;
+			cilSevreni = null;
+			pohled = { k: pohled.k, x: c.mx - (c.sx - c.px) * pomer, y: c.my - (c.sy - c.py) * pomer };
+			zneplatniStatiku();
+			zaradZoom(c.mx, c.my, c.k / pohled.k);
+		}
 		if (ukazatele.size === 0) {
 			if (!tazeni && start && e.type === 'pointerup') {
 				const ted = performance.now();
 				const [x, y] = bodPlatna(e);
+				// otevřená Note map: klik vybírá jen její uzly (prázdno výběr uzlu zruší), ztlumený vault na klik nereaguje
+				if (poznamka) { vyberUzelPoznamky(zasahPoznamky(x, y)); posledniTap = { cas: 0, x: 0, y: 0, uzel: -1 }; }
+				else {
 				const dvojity = posledniTap.uzel >= 0 && posledniTap.cas > 0 && ted - posledniTap.cas < 350 && Math.hypot(x - posledniTap.x, y - posledniTap.y) < 24;
 				const i = zasah(x, y);
 				if (dvojity) { let_ = start.prerusenyLet!; if (let_) pozadujSnimek(); dvojitaAkce(posledniTap.uzel); posledniTap = { cas: 0, x: 0, y: 0, uzel: -1 }; }
 				else { if (i >= 0) letNa(i, true); else vyber(-1); posledniTap = { cas: ted, x, y, uzel: i }; }
+				}
 			}
 			start = null; sevreni = null; tazeni = false;
 		} else if (ukazatele.size === 1) {
@@ -2013,7 +2419,8 @@ function napojOvladani() {
 		e.preventDefault();
 		const faktor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0016));
 		const [x, y] = bodPlatna(e);
-		priblizK(x, y, faktor);
+		// volba B a otevřená Note map: krok rozloží snímek (krokZoomu, nejvýš MAX_POMER_SNIMKU za snímek); jinak vault beze změny (D4)
+		if (typeof plynulyZoom === 'function' && plynulyZoom()) zaradZoom(x, y, faktor); else priblizK(x, y, faktor);
 	}, { passive: false });
 	naslouchej(platno, 'dblclick', (e) => e.preventDefault());
 	// překryvná klávesnice: visualViewport hlásí zmenšení a posun viditelné části; posluchače jdou přes registraci jako ostatní.
@@ -2039,7 +2446,7 @@ function napojOvladani() {
 	naslouchej(koren, 'focusout', () => { if (plochaPredKlavesnici) poZmeneViewportu(); });
 	// Escape jen z pohledu (plátno má tabindex, hledání je uvnitř kořene), ne z celého dokumentu
 	naslouchej(koren, 'keydown', (e) => {
-		if (e.key === 'Escape') { if (!prvek('panel-menu').hidden) { zavriMenuPanelu(); e.stopPropagation(); } else if (!prvek('vysledky').hidden) zavriVysledky(); else vyber(-1); }
+		if (e.key === 'Escape') { if (!prvek('panel-menu').hidden) { zavriMenuPanelu(); e.stopPropagation(); } else if (!prvek('vysledky').hidden) zavriVysledky(); else if (poznamka) navratDoVaultu(); else vyber(-1); }
 	});
 }
 
@@ -2139,8 +2546,8 @@ function napojUI() {
 	naslouchej(hledat, 'keydown', (e) => {
 		if (e.key === 'Enter') { const prvni = prvek('vysledky').querySelector<HTMLElement>('li:not(.prazdne)'); if (prvni) prvni.click(); }
 	});
-	naslouchej(prvek('panel-zavrit'), 'click', () => vyber(-1));
-	naslouchej(prvek('panel-zrusit'), 'click', () => vyber(-1));
+	naslouchej(prvek('panel-zavrit'), 'click', () => zrusVyber());
+	naslouchej(prvek('panel-zrusit'), 'click', () => zrusVyber());
 	naslouchej(prvek('panel-sbalit'), 'click', () => { if (vybrany >= 0) prepniSbaleni(vybrany); });
 	naslouchej(prvek('panel-obsidian'), 'click', () => { if (vybrany >= 0 && typ[vybrany] !== 0) otevriVObsidianu(vybrany); });
 	naslouchej(prvek('pohled-2d'), 'click', () => nastavPohled('2d'));
@@ -2154,6 +2561,8 @@ function napojUI() {
 // Návrat s výběrem používá stejný let jako klik ve 2D, až po převzetí rozměru plochy.
 function nastavPohled(rezim: string, ulozit = true, centruj = true) {
  centruj &&= !(typeof historie !== 'undefined' && historie);
+ // Note map je zatím jen 2D (3D přidá C1): přepnutí do 3D ji zavře a vrátí pohled vaultu
+ if (rezim === '3d' && typeof poznamka !== 'undefined' && poznamka) zavriPoznamku();
  zavriMenuPanelu();
 	const tri = rezim === '3d' && pohled3d && pohled3d.podporovano;
 	if (tri && !pohled3dAktivni) { zrusSnimek(); let_ = null; pohled3dAktivni = true; koren.classList.add('pohled-3d'); pohled3d!.zapni(); }
@@ -2164,6 +2573,7 @@ function nastavPohled(rezim: string, ulozit = true, centruj = true) {
 	prvek('pohled-2d').setAttribute('aria-pressed', String(!ted));
 	prvek('pohled-3d').setAttribute('aria-pressed', String(ted));
 	if (ulozit) uloz(KLIC.pohled, ted ? '3d' : '2d');
+	if (typeof naplnPanelPoznamky === 'function' && vybrany >= 0) naplnPanelPoznamky(vybrany);
 	aktualizujCelek();
 }
 function oznacPodporu3d() {
@@ -2214,6 +2624,7 @@ function prestavStruktury() {
 	kotva = null; zavislostiCache = null; verzeViditelnosti = 0;
 	viditelne = []; individualni = null!;
 	zasahyPopisku.clear(); zasahyPopiskuVyberu.clear(); uzlyPopiskuVyberu = [];
+	if (typeof poznamka !== 'undefined' && poznamka) poznamkaPoPrestavbe();
 	vyber(vybranaCesta === null ? -1 : cesta.indexOf(vybranaCesta));
 	if (pohled3d) pohled3d.zmenData(jadroPro3d());
 	zneplatniStatiku();
@@ -2234,6 +2645,7 @@ function nactiVolby() {
 	hustotaVazeb = nactiHustotu(nacti(KLIC.zavislosti)); zavislostiZapnute = hustotaVazeb > 0;
 	hloubkaZapnuta = nacti(KLIC.hloubka) !== '0';
 	ostatniZapnute = nacti(KLIC.ostatni) === '1';
+	if (typeof nactiVolbyPoznamky === 'function') nactiVolbyPoznamky();   // typeof: testy vyřezávají nactiVolby ze zdroje
 }
 
 // první fit až s nenulovou plochou: list v Obsidianu může vzniknout bez rozměru, pak ho zavolá ResizeObserver
@@ -2274,6 +2686,7 @@ function napojObsluhy() {
 
 		napojUI();
 		napojMenuPanelu();
+		napojPoznamku();
 	} catch (chyba) {
 		odpojObsluhy(napojenoPred);
 		throw chyba;
@@ -2316,6 +2729,7 @@ function start(vstup: DataMapy) {
    obalHistorie: () => obalHistorie(true), get historiePripravaMs() { return historiePripravaMs; },
    get uzlyHistorie() { return Array.from({ length: pocet }, (_, i) => i).filter(i => uzelVHistorii(i)); },
    get vykresleneUzly() { return viditelne.map(v => v.id); },
+   get vykreslene() { return viditelne.map(v => ({ id: v.id, x: v.x, y: v.y, r: v.r, alfa: v.alfa })); },
    get uzlyZaberu() { return viditelne.flatMap(v => v.alfa >= 0.3 ? [v.id] : []); },
    vyzadejSnimek: pozadujSnimek, get snimku() { return snimku; }, get posledniSnimekMs() { return posledniSnimekHistorieMs; },
 			get tagy() { return { data: tagy, body: bodyTagu, rozlozeniMs: tagyRozlozeniMs, viditelnost: viditelneTagy(), barva: barvaTagu(paletaIdx) }; },
@@ -2324,6 +2738,8 @@ function start(vstup: DataMapy) {
 			get popisky() { return [...zasahyPopisku].map(([id, o]) => ({ id, ...o })); }, get zvyrazneneBody() { return uzlyPopiskuVyberu.map((v) => ({ id: v.id, x: v.x, y: v.y, r: v.r })); }, get popiskyVyberu() { return [...zasahyPopiskuVyberu].map(([id, o]) => ({ id, ...o })); },
 			get rozpocetPopisku() { return rozpocetPopisku(); }, get vetve() { return Array.from(vetev); }, get kFit() { return kFit; },
 			get leti() { return let_ !== null; },
+			// B5 k2: zbývá krok plynulého zoomu gesta (fronta kolečka, cíl sevření)
+			get zoomCeka() { return frontaZoomu.length > 0 || cilSevreni !== null; },
 			get ohraniceniFitu() { return fitObrazovka ? [...fitObrazovka] : null; },
 			get otoceno() { return otoceno; }, get natazeni() { return natazeni; }, get hlavniVetve() { return potomci[0].filter((d) => typ[d] === 0); },
 			get hloubka() { return hloubkaZapnuta; }, nastavHloubku, get vybrany() { return vybrany; },
@@ -2331,7 +2747,8 @@ function start(vstup: DataMapy) {
 			get hloubky() { return Array.from(hloubka); }, get typy() { return Array.from(typ); }, get polomery() { const r = new Array<number>(pocet); for (let i = 0; i < pocet; i++) r[i] = Math.hypot(pxZakl[i], pyZakl[i]); return r; },
 			get cesty() { return cesta; }, get pozice() { return [Array.from(px), Array.from(py), Array.from(zet)]; }, prepinace: ladeniPrepinace, vyber, letNa, priblizK, pripraveno: true,
 			get rezim() { return pohled3dAktivni ? '3d' : '2d'; }, nastavPohled, get pohled3d() { return pohled3d ? pohled3d.ladeni : null; }, get podpora3d() { return pohled3d ? { podporovano: pohled3d.podporovano, duvod: pohled3d.duvodNepodpory } : null; },
-			get sbalene() { return [...sbalene]; },
+			get sbalene() { return [...sbalene]; }, get poznamka() { return ladeniPoznamky(); }, vyberUzelPoznamky, zasahPoznamky,
+			get vstupB() { const u = poznamka ? poznamka.uzel : vstupBAktivni() ? kandidatB() : -1; return { aktivni: vstupBAktivni(), vstup: vstupPoznamky, prah: prahB, kandidat: u, pomer: u >= 0 ? pomerPrumeru(u) : null, ceka: cekaB, potlaceno: potlacenoB }; },
 			get rozmery() { return [sirka, vyska]; }, get pozastaveno() { return pozastaveno; }, get nezakryta() { return nezakryta ? { ...nezakryta } : null; }, get meridlo() { return { ...meridlo }; }
 		};
 	} catch (chyba: unknown) {
@@ -2362,6 +2779,7 @@ function nastavVolby(zmeny: Readonly<Record<string, string | null>>) {
 	prvek('ostatni').checked = ostatniZapnute; prvek('zavislosti').value = String(hustotaVazeb); prvek('hloubka').checked = hloubkaZapnuta;
 	prvek('paleta').value = String(paletaIdx); prvek('krouzeni').checked = nacti(KLIC.krouzeni) !== '0';
 	if (!zavislostiZapnute) prvek('zavislosti-info').textContent = '';
+	if (typeof aktualizujNastaveniPoznamky === 'function') aktualizujNastaveniPoznamky();   // typeof: testy vyřezávají nastavVolby ze zdroje
 	if (pohled3d) pohled3d.nastavKrouzeni(prvek('krouzeni').checked);
 	if (ostatniZapnute !== ostatniPred) prestavStruktury();
 	else { if (paletaIdx !== paletaPred) obarvi(); naplnPanel(); }
@@ -2396,5 +2814,6 @@ function destroy() {
 	koren.remove();
 }
 start(data);
-return { get ladeni() { return ladeni; }, meridlo, destroy, nastavData, nastavVolby, nastavVazby, nastavTagy, zmenVelikost, nastavViditelnost, stavPohledu, obnovPohled };
+return { get ladeni() { return ladeni; }, meridlo, destroy, nastavData, nastavVolby, nastavVazby, nastavTagy, zmenVelikost, nastavViditelnost, stavPohledu, obnovPohled,
+	otevriPoznamku, zavriPoznamku: () => zavriPoznamku(), nastavStromPoznamky, vyberRadek };
 }

@@ -413,7 +413,8 @@ function ikonaBloku(typ: string): string {
 	}
 }
 
-function ikonaPrilohy(odkaz: string): string {
+/** Druh vložení podle přípony cíle (obrazek, pdf, zvuk, video, poznamka, soubor); web podle něj volí zástupný symbol v panelu. */
+export function ikonaPrilohy(odkaz: string): string {
 	const cil = odkaz.split(/[#|]/)[0].toLowerCase();
 	const pripona = /\.([a-z0-9]{1,5})$/.exec(cil)?.[1] ?? '';
 	// vložená poznámka se píše bez přípony; tečka uvnitř názvu („Zápis 30.11") příponu nedělá

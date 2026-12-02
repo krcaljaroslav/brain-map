@@ -204,3 +204,23 @@
 .mozek-koren .historie-ovladani { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 8px; min-width: 0; color: var(--text-normal); font-size: 12px; }
 .mozek-koren .historie-ovladani[hidden] { display: none; }
 .mozek-koren .historie-ovladani input[type="range"] { flex: 1 1 80px; min-width: 0; max-width: 180px; height: 32px; margin: 0; accent-color: var(--interactive-accent); appearance: auto; -webkit-appearance: auto; touch-action: pan-y; }
+
+/* Note map (B5): návrat do vaultu a přepínače úrovní sémantického zoomu v panelu výběru pod akcemi (texty a stavy makety D);
+   aria-pressed = úroveň je při současném přiblížení vidět, klik = plynulý ponor na její přiblížení. V úzkém kontejneru (telefon,
+   úzký panel na PC) kompaktně v jednom řádku a panel výběru tam s otevřenou Note map (třída s-notemap) skryje Zrušit výběr, které
+   dělá totéž co × v hlavičce: akce zaberou jeden řádek místo dvou a panel zůstane stejně vysoký, Note map tak pás pro záběr neztratí. */
+.mozek-koren .notemap-ovladani { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.mozek-koren .notemap-ovladani[hidden] { display: none; }
+.mozek-koren .notemap-urovne { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--mozek-sklo); border: 1px solid var(--mozek-okraj); }
+.mozek-koren .notemap-urovne .tlacitko { min-height: 32px; padding: 4px 10px; font-size: 12px; border: 0; background: transparent; color: var(--mozek-tlumeny); }
+.mozek-koren .notemap-urovne .tlacitko[aria-pressed="true"] { color: var(--mozek-text); background: rgba(140, 170, 255, 0.14); }
+.mozek-koren .notemap-zoom { min-width: 48px; text-align: center; font-size: 13px; font-weight: 600; color: var(--mozek-text); }
+@container (max-width: 700px) {
+	.mozek-koren .notemap-ovladani { flex-wrap: nowrap; gap: 4px; margin-top: 8px; }
+	.mozek-koren .notemap-ovladani .tlacitko { min-height: 36px; padding: 4px 6px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+	.mozek-koren .notemap-zpet { flex: 0 1 auto; }
+	.mozek-koren .notemap-urovne { flex: 1 1 auto; min-width: 0; padding: 2px; }
+	.mozek-koren .notemap-urovne .tlacitko { flex: 1 1 0; min-height: 32px; padding: 4px 3px; }
+	.mozek-koren .notemap-zoom { min-width: 34px; font-size: 12px; }
+	.mozek-koren .panel.s-notemap .panel-akce .tlacitko-zrusit { display: none; }
+}
