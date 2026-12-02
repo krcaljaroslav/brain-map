@@ -3,6 +3,9 @@ import { barvaTagu, svetlaBarvaTagu, vytvorKresleniTagu, rozlozTagy3d, type BodT
 import type { TagMapy } from '../adapter.ts';
 import { vytvorPrvek } from '../dom-prvky.ts';
 import { vychoziTextyMapy } from './texty-mapy.ts';
+import { bodyDendritu, vytvorBufferDendritu, odchylka as odchylkaNoteMap, prahyZoomu, viditelneUzlyNoteMap, barvaUzluNoteMap, kresliPopiskyNoteMap, zasahNoteMap, type BufferDendritu, type VysledekNoteMap } from './poznamka/kresleni2d.ts';
+import type { StromPoznamky } from './poznamka/strom.ts';
+import type { RozlozeniNoteMap } from './poznamka/rozlozeni.ts';
 type Vektor3 = [number, number, number];
 type Rozlozeni3d = ReturnType<ReturnType<typeof modul3d>['rozlozZ2d']>;
 type Geometrie3d = ReturnType<ReturnType<typeof modul3d>['sestavGeometrii']>;
@@ -12,6 +15,26 @@ interface MistoPopisku { x: number; y: number; velikost: number; pismo: string; 
 type Volno = (x0: number, y0: number, x1: number, y1: number) => boolean;
 interface Let3d { zachovejCil?: boolean; start: number; trvani: number; odKam: number[]; doKam: number[]; odCile: number[]; doCile: number[]; poTe: (() => void) | null; orientace: { osa: number[]; uhel: number }; odD: number; doD: number; bezpecnaD: number; konecPuvodni: number; lokalniNahoru: number[]; t?: number; navaz: { t0: number; cil: number[]; d: number } }
 export interface Kamera3d { kam: number[]; cil: number[]; nahoru: number[] }
+/** Note map ve 3D (C1): co dodá mapa.ts při otevření - strom a rozložení (rozlozeni.ts), barvy hlavních větví jako 2D, volná plocha pro popisky. */
+export interface VstupPoznamky3d { uzel: number; strom: StromPoznamky; roz: RozlozeniNoteMap; barvy(): readonly string[]; plocha(): readonly [number, number, number, number] }
+interface StavNoteMap3d extends VstupPoznamky3d {
+ /** světové jednotky na jednotku rozložení; pocatek = posuvný počátek (bod poznámky ve světě), k němu jsou pozice i kamera Note map */
+ s: number; pocatek: number[]; zLok: Float64Array; alfa: Float32Array; dosah: number;
+ pasUzel: Int32Array; pasVrcholu: number; pozBodu: Float32Array; viditelny: Uint8Array;
+ dOtevreni: number; vybrany: number; navrat: boolean; mvp: Float32Array | null; bodX: Float64Array; bodY: Float64Array;
+ vysledek: VysledekNoteMap | null; snimek: number; tKrouzeni: number; buf: BufferDendritu;
+ /** počet sestavení geometrie (otevření, strom, paleta, přepočet rozložení) pro ladění */
+ verze: number;
+ /** posun bodu poznámky od otevření (otočení, natažení): o tolik se posune i kamera vaultu k návratu; stredPlochy = poslední
+  *  střed volné plochy v podílu meritkoCss (převod záběru při změně velikosti) */
+ posun: number[]; stredPlochy: number[] | null;
+}
+interface LetNoteMap3d { start: number; trvani: number; e: number; qDelka: number; lnOd: number; lnDo: number; dirOd: Vektor3; dirDo: Vektor3; nahoruOd: number[]; nahoruDo: number[];
+ kotva: number[]; q0: number[]; q1: number[]; a0: number; a1: number; cilKamera: Kamera3d; navrat: boolean; poTe: ((dokonceno: boolean) => void) | null;
+ /** další sledované body úseku (vybraný uzel Note map, když je po celý úsek před okem): strop kroku hlídá i jejich hloubku */
+ sledovane: number[][];
+ /** druhý úsek letu po bezpečném mezizáběru (kotva u roviny oka nebo za ní), jinak null; konec = požadovaná cílová kamera a kotva celého letu */
+ dalsi: { doK: Kamera3d; kotva: number[] } | null; konec: { kamera: Kamera3d; kotva: number[] } }
 
 // Historie listu nesmí dodat NaN, extrémní souřadnice ani degenerovanou bázi kamery.
 export function platnaKamera3d(stav: unknown): Kamera3d | null {
@@ -48,6 +71,8 @@ export interface Jadro3d {
  velikostPopisku(i: number): number; pismoPopisku(i: number, velikost: number): string; sirkaTextu(c: CanvasRenderingContext2D, text: string, pismo: string): number;
  vypadek3d(duvod?: string): void; oznacPodporu3d(): void; hlaska(text: string | null): void; infoZavislosti(text: string): void;
  zavriVysledky(): void; vyber(i: number): void; aktualizujCelek?(): void; zmerSnimek?(zacatek: number): void;
+ /** Note map ve 3D: z vykresleného snímku pro ovládání úrovní (mapa.ts aktualizujOvladaniPoznamky), ťuknutí na uzel Note map */
+ zPoznamky?(z: number | null): void; vyberUzelPoznamky?(uzel: number): void;
 }
 export function vytvorPohled3d(jadro: unknown) { return modul3d().tovarna(jadro as Jadro3d); }
 export function rozlozZ2d(jadro: Jadro3d) { return modul3d().rozlozZ2d(jadro); }
@@ -94,6 +119,17 @@ const MAX_SKUPIN_VAZEB = 400, MAX_IMPULZU_SMER = 48;
 const DOBA_PRELETU_CELEK = 1200;
 const DOJEZD_CELKU_PO_RESIZE_MS = 240;   // nejkratší zbytek letu Celku po změně velikosti (jako závěrečná fáze vzdálenosti)
 const POPISKU_VYBERU = { desktop: 24, telefon: 10 };
+// Note map ve 3D (C1, drill #13): Note map vyroste z bodu listu (poloměr 0,3 světové jednotky, bod listu má 2,4) a ponor do ní
+// pokračuje z přehledu vaultu plynule až k větám, kamera při nejhlubším přiblížení ~2·10⁴× blíž, než je bod od počátku světa
+// (data 2. 12.: R 1211, strop přiblížení d ≈ 0,06). Float32 matice a atributy (~7 platných číslic) by tam popisky i vrcholy
+// třásly (C1: bez počátku 0,35 px už při poloměru 1,2, třes roste s 1/poloměr), proto jdou pozice Note map relativně k bodu
+// poznámky (posuvný počátek) a kamera se pro ni přepočítá k témuž počátku. Strop přiblížení proti záběru otevření jako 2D
+// (MAX_PRIBLIZENI_POZNAMKY), ztlumení vaultu jako závoj 2D (0,8 → jas 0,2), záběr 60 % volné plochy, lety se stropem poměru
+// vzdálenosti kamery za snímek (MAX_POMER_SNIMKU 2D) a s posunem kotvy po plátně nejvýš 8 % kratší strany za snímek (pomalý snímek
+// SwiftShaderu jinak u ponoru bez změny vzdálenosti posunul cíl o 18 % naráz), hloubka z podél větví jako vault, ale mělčí.
+// minHloubkaKotvy: kotva letu bližší oku než tento podíl vzdálenosti kamery (nebo za okem) není bezpečně promítnutelná, let jde přes mezizáběr
+const NOTE_MAP_3D = { polomer: 0.3, maxPriblizeni: 12, tlumeniVaultu: 0.2, zaber: 0.6, maxPomerSnimku: 1.12, maxPosunSnimku: 0.08, trvaniMs: 750, snimekMs: 1000 / 60, hloubkaPodil: 0.15, minHloubkaKotvy: 0.1 };
+const KLICE_NOTE_MAP = ['nmPasPoz', 'nmPasTecna', 'nmPasStrana', 'nmPasSirka', 'nmPasBarva', 'nmPasStav', 'nmBodPoz', 'nmBodBarva', 'nmBodVel', 'nmBodStav', 'nmBodDruh'];
 const ODSTUP_POPISKU_VETVE = 1.5, ODSTUP_POPISKU_NOUZE = 4;   // jako ve 2D: popisek hlavní větve nejdál tolikrát svou výšku od uzlu, jinak dál podél větve ven
 
 // --- vektory a matice (sloupcově, jako WebGL) ---
@@ -434,6 +470,9 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 	let impulzy: { a: number; b: number; odStredu: boolean; pocet: number; rgb: number[]; faze: number }[] = [], uzlyPopiskuVyberu: number[] = [], zasahyPopisku = new Map<number, Obdelnik>(), zasahyPopiskuVyberu = new Map<number, Obdelnik>(), pocetZavislosti = { krivky: 0, celkem: 0 }, zvPozPosledni: number[] | null = null;
 	let barvaRgbNahrana: number[][] | null = null;   // pole barev 2D, z něhož jsou nahrané barvy geometrie; jiné pole = změna palety, barvy vrcholů se obnoví
 	const casySnimku: number[] = [];
+	// Note map ve 3D (C1): stav otevřené poznámky, let kamery ponoru a vlastní buffery (programy sdílí s vaultem, posluchače nemá)
+	let nm: StavNoteMap3d | null = null, letNm: LetNoteMap3d | null = null;
+	const bufNm: Record<string, WebGLBuffer | null> = {};
 
 	// --- WebGL inicializace ---
 	// Levná jednorázová sonda při načtení (kvůli neaktivnímu tlačítku): kontext na dočasném plátně, hned uvolněný. Skutečný kontext,
@@ -460,6 +499,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 			e.preventDefault();
 			ztracen = true;
 			uvolniZdroje();   // objekty zanikly s kontextem, zůstaly by jen neplatné odkazy
+			uvolniBufferyNm();
 
 			podporovano = false; duvodNepodpory = texty.ztracenWebgl;
 			j.vypadek3d(duvodNepodpory);
@@ -530,8 +570,11 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		rozlozeniMs = okno.performance.now() - z;
 		alfaPopisku = new Float32Array(pocet); prechod = new Float32Array(pocet); oparAlfa = new Float32Array(geometrie.opar.vrcholu);
 		if (gl && !ztracen) sestavZdroje();
+		if (nm && gl && !ztracen) sestavGeometriiNm();
 	}
 	function zmenVelikost() {
+		// Note map: měřítko plátna, střed volné plochy a bod poznámky před změnou (převod kamery a letu, prevedNoteMapPoZmene)
+		const predNm = nm && rozlozeni ? { m: meritkoCss, q: (nm.stredPlochy ?? stredPlochyNm()).slice(), P: nm.pocatek.slice(), w: sirka, h: vyska } : null;
 		dpr = Math.min(okno.devicePixelRatio || 1, j.jeTelefon() ? MAX_DPR_TELEFON : MAX_DPR);
 		[sirka, vyska] = j.rozmery();
 		if (!sirka || !vyska || j.jePozastaveno()) { pozastav(); return; }
@@ -541,8 +584,10 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 			if (rozlozeni.otoceno !== j.otoceno || rozlozeni.natazeni !== j.natazeni) {
 				// selhání sestavení po otočení musí přepnout do 2D jako při zapnutí a obnově, jinak by 3D zamrzlo nad prázdnými programy 
 				try { prepocitejRozlozeni(); } catch (chyba: unknown) { podporovano = false; duvodNepodpory = texty.selhalWebgl + (chyba as Error).message; j.vypadek3d(duvodNepodpory); return; }
-				const zaber = vychoziZaber(!!let_?.zachovejCil || !!j.historie); kam = zaber.kam; cil = zaber.cil; nahoru = [0, 1, 0]; let_ = null!; kotvaKrouzeni = null!;
+				// otevřená Note map drží svůj záběr (převod níž), vault bez ní se vrátí na úvodní záběr
+				if (!nm) { const zaber = vychoziZaber(!!let_?.zachovejCil || !!j.historie); kam = zaber.kam; cil = zaber.cil; nahoru = [0, 1, 0]; let_ = null!; kotvaKrouzeni = null!; }
 			}
+			if (predNm && nm) prevedNoteMapPoZmene(predNm);
 			const zaber = vychoziZaber(!!let_?.zachovejCil || !!j.historie);
 			dZakladni = zaber.d;
 			// Celek letí k výchozímu záběru: po změně velikosti míří na nový a konec sedí přesně na něj .
@@ -590,7 +635,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
     }
 	function prebuduj() {
 		const sbalene = j.sbalene, vybrany = j.vybrany, barvaRgb = j.barvaRgb;
-		if (barvaRgb !== barvaRgbNahrana) obnovBarvyGeometrie();
+		if (barvaRgb !== barvaRgbNahrana) { obnovBarvyGeometrie(); if (nm) sestavGeometriiNm(); }   // paleta: i barvy Note map (2D je bere v každém snímku)
 		skryty = new Uint8Array(pocet); kotva = new Int32Array(pocet); stav = new Float32Array(pocet); druh = new Float32Array(pocet); barvy = new Float32Array(pocet * 3);
 		for (let i = 0; i < pocet; i++) {
 			const r = rodic[i];
@@ -642,15 +687,18 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
    if (!j.uzelVHistorii?.(i)) { stav[i] = 0; skryty[i] = 1; }
    else stav[i] *= j.alfaHistorie?.(i) ?? 1;
   }
+		// otevřená Note map: vault ztlumený jako pod závojem 2D; se zavřenou Note map beze změny (D4)
+		const tlum = nm ? NOTE_MAP_3D.tlumeniVaultu : 1;
+		if (tlum !== 1) for (let i = 0; i < pocet; i++) stav[i] *= tlum;
 		// stav na vrcholy pásů, tenkých čar a stopek podle uzlu potomka (skrytá nebo ztlumená větev zhasne i s kmenem)
 		const stavVrcholu = (uzly: Int32Array) => { const s = new Float32Array(uzly.length); for (let v = 0; v < uzly.length; v++) s[v] = stav[uzly[v]]; return s; };
 		nahraj('barva', barvy); nahraj('stav', stav); nahraj('druh', druh);
 		nahraj('pasStav', stavVrcholu(geometrie.pas.uzel)); nahraj('tenkeStav', stavVrcholu(geometrie.tenke.uzel)); nahraj('stopStav', stavVrcholu(geometrie.stopky.uzel));
 		pocetZvyraznenychVrcholu = zvSila.length; zvPozPosledni = zvPoz;
-		if (pocetZvyraznenychVrcholu) { nahraj('zvPoz', new Float32Array(zvPoz)); nahraj('zvBarva', new Float32Array(zvBarva)); nahraj('zvSila', new Float32Array(zvSila)); nahraj('zvStav', new Float32Array(zvSila.length).fill(1)); }
+		if (pocetZvyraznenychVrcholu) { nahraj('zvPoz', new Float32Array(zvPoz)); nahraj('zvBarva', new Float32Array(zvBarva)); nahraj('zvSila', new Float32Array(zvSila)); nahraj('zvStav', new Float32Array(zvSila.length).fill(tlum)); }
 		// vybraný bod se zářivějším dvorcem
 		pocetBoduVyberu = 0;
-		if (vybrany >= 0 && stav[kotva[vybrany]] > 0) {
+		if (vybrany >= 0 && stav[kotva[vybrany]] > 0 && !nm) {   // dvorec poznámky s otevřenou Note map nahrazuje její střed
 			const s = kotva[vybrany], rgb = barvaRgb[s];
 			nahraj('vybPoz', new Float32Array([rozlozeni.poz[s * 3], rozlozeni.poz[s * 3 + 1], rozlozeni.poz[s * 3 + 2], rozlozeni.poz[s * 3], rozlozeni.poz[s * 3 + 1], rozlozeni.poz[s * 3 + 2]]));
 			nahraj('vybBarva', new Float32Array([rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 1, 1, 1]));
@@ -730,7 +778,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
      let maxR = rozlozeni.R;
      pripravTagy();
      for (const index of j.viditelneTagy?.().uzly ?? []) { const bod = bodyTagu[index]; maxR = Math.max(maxR, Math.hypot(bod.x, bod.y, bod.z) + bod.r); }
-     return sevri(d, Math.max(2, rozlozeni.R * 0.01), maxR * 8);
+     return sevri(d, typeof nm !== 'undefined' && nm ? nm.dOtevreni / NOTE_MAP_3D.maxPriblizeni : Math.max(2, rozlozeni.R * 0.01), maxR * 8);
     }
 	// úvodní záběr: zepředu (osa z, bez elevace), takže se mapa promítá jako 2D neuron; kamera v nejmenší vzdálenosti, při níž obal
 	// všech bodů zabere PODIL_ZABERU užší strany, cíl ve středu obalu (na šířku i na výšku stejně, orientaci už nese 2D rozložení)
@@ -797,6 +845,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		posledniVstup = okno.performance.now();
 		kotvaKrouzeni = null!;
 		let_ = null!;   // přerušený přelet nechá kameru tam, kde je
+		if (letNm) { const l = letNm; letNm = null; if (l.navrat) l.poTe?.(false); }
 		j.aktualizujCelek?.();   // až po zrušení přeletu: během přeletu popisek Celek/Detail stojí 
 		naplanujKlid();
 	}
@@ -1005,6 +1054,8 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		};
 		const vybrany = j.vybrany;
 		zasahyPopisku = new Map<number, Obdelnik>(); zasahyPopiskuVyberu = new Map<number, Obdelnik>();
+		// otevřená Note map: vault je ztlumený jako pod závojem 2D a jeho popisky se nekreslí; popisky kreslí Note map
+		if (nm) return;
 		// popisky výběru první (vybraný, rodič, děti), kotoučky zvýrazněných bodů jsou obsazené
 		if (vybrany >= 0) {
 			const strop = sirka < 500 ? POPISKU_VYBERU.telefon : POPISKU_VYBERU.desktop;
@@ -1158,12 +1209,13 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 			gl.drawArrays(gl.POINTS, 0, pocetBoduVyberu);
 		}
 		if (impulzy.length) kresliImpulzy(cas);
+		if (nm) kresliPoznamkuGl();
 	}
 	// impulzy po čarách vazeb ve směru vazby (ven od vybraného, dovnitř k němu), velikost pevně 6 px
 	function kresliImpulzy(cas: number) {
 		let n = 0;
 		for (const im of impulzy) n += im.pocet;
-		const poz = new Float32Array(n * 3), barva = new Float32Array(n * 3), st = new Float32Array(n).fill(0.9), vel = new Float32Array(n).fill(1), dr = new Float32Array(n);
+		const poz = new Float32Array(n * 3), barva = new Float32Array(n * 3), st = new Float32Array(n).fill(nm ? 0.9 * NOTE_MAP_3D.tlumeniVaultu : 0.9), vel = new Float32Array(n).fill(1), dr = new Float32Array(n);
 		let q = 0;
 		for (const im of impulzy) {
 			const a = poziceUzlu(im.odStredu ? im.a : im.b), b = poziceUzlu(im.odStredu ? im.b : im.a);
@@ -1217,6 +1269,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		const dt = posledniCas ? Math.min(0.1, (cas - posledniCas) / 1000) : 0.016;
 		let dalsi = j.krokHistorie?.(cas) ?? false;
 		if (let_) { krokPreletu(cas); dalsi = true; }
+		else if (letNm) { krokLetuNm(cas); dalsi = true; }
 		else if (krokLetuKlavesami(dt)) dalsi = true;
 		else if (krokKrouzeni(cas, dt)) dalsi = true;
 		if (j.historie) { spinave = true; }
@@ -1236,6 +1289,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		spocitejAlfy();
 		kresliGl(cas);
 		kresliPopisky();
+		if (nm) kresliPopiskyPoznamky();
   if (j.historie) {
    pctx.save(); pctx.globalCompositeOperation = 'lighter';
    for (let i = 0; i < pocet; i++) if (stav[i] > 0) {
@@ -1337,6 +1391,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 			if (!aktivni || j.jePozastaveno() || platnoP.ownerDocument.activeElement !== platnoP) return;
 			const k = e.key.toLowerCase();
 			if (e.ctrlKey || e.metaKey || e.altKey || !['w', 'a', 's', 'd', 'q', 'e', 'f', 'r', 'escape'].includes(k)) return;
+			if (nm && (k === 'escape' || k === 'f' || k === 'r')) return;   // Esc s Note map: návrat do vaultu v mapa.ts; F a R by z ní vyletěly
 			e.stopPropagation();
 			shift = e.shiftKey;
 			if ('wasdqe'.includes(k) && k.length === 1) { j.rucniHistorie?.(); stisknute.add(k); vstup(); pozadujSnimek(); e.preventDefault(); }
@@ -1349,9 +1404,365 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 
 	}
 	function tapni(x: number, y: number) {
-		const r = platnoP.getBoundingClientRect(), i = zasah(x - r.left, y - r.top);
+		const r = platnoP.getBoundingClientRect();
+		if (nm) { j.vyberUzelPoznamky?.(nm.vysledek ? zasahNoteMap(nm.vysledek, x - r.left, y - r.top) : -1); pozadujSnimek(); return; }
+		const i = zasah(x - r.left, y - r.top);
 		// výběr až po startu přeletu: popisek Celek/Detail se během přeletu nemění, aktualizuje ho jeho konec 
 		if (i >= 0) { j.rucniHistorie?.(); preletKUzlu(i); j.vyber(i); } else j.vyber(-1);
+		pozadujSnimek();
+	}
+
+	// --- Note map ve 3D (C1) ---
+	// Vlastní sada pásů a bodů v téže továrně: geometrie v jednotkách rozložení Note map (rozlozeni.ts, y nahoru) kolem posuvného
+	// počátku, svět = bod poznámky + s × lokální. Kreslí se programy vaultu s vlastní maticí kamery přepočtenou k počátku, popisky
+	// na plátně 2D s pravidly 2D (kresliPopiskyNoteMap) a rozpočtem podle přiblížení. Zavření uvolní všechny buffery Note map.
+	function nahrajNm(klic: string, data: Float32Array, dynamicky = false) {
+		if (!bufNm[klic]) bufNm[klic] = gl.createBuffer();
+		gl.bindBuffer(gl.ARRAY_BUFFER, bufNm[klic]); gl.bufferData(gl.ARRAY_BUFFER, data, dynamicky ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+	}
+	function pripojAtributNm(prog: Program3d, jmenoAtributu: string, klic: string, slozek: number) {
+		const idx = prog.atributy.indexOf(jmenoAtributu);
+		gl.bindBuffer(gl.ARRAY_BUFFER, bufNm[klic]); gl.enableVertexAttribArray(idx); gl.vertexAttribPointer(idx, slozek, gl.FLOAT, false, 0, 0);
+	}
+	// úklid při zavření, zničení a ztrátě kontextu (po ztrátě jsou objekty pryč samy, jen se zapomenou)
+	function uvolniBufferyNm() {
+		if (gl && !ztracen) for (const k of KLICE_NOTE_MAP) if (bufNm[k]) gl.deleteBuffer(bufNm[k]);
+		for (const k of KLICE_NOTE_MAP) bufNm[k] = null;
+	}
+	// hloubka z uzlů podél větví jako rozlozZ2d (náklon rodiče se dědí, vlastní z hashe uzlu Note map), střed v z = 0,
+	// rozsah z = NOTE_MAP_3D.hloubkaPodil delší strany rozložení
+	function hloubkaNoteMap(strom: StromPoznamky, roz: RozlozeniNoteMap) {
+		const n = strom.uzly.length, naklon = new Float64Array(n), z = new Float64Array(n);
+		const rozptyl = (h: number) => ROZPTYL_NAKLONU[Math.min(h, ROZPTYL_NAKLONU.length - 1)];
+		for (let u = 0; u < n; u++) {
+			const r = roz.rodicVetve[u];
+			if (r < 0 || r >= u) continue;
+			const L = Math.hypot(roz.x[u] - roz.x[r], roz.y[u] - roz.y[r]);
+			naklon[u] = sevri(naklon[r] * DEDENI_NAKLONU + odchylkaNoteMap(strom.cesta + '#' + u, 'naklon3d') * rozptyl(roz.hloubka[u]), -1, 1);
+			z[u] = z[r] + L * naklon[u] * SKLON;
+		}
+		let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = 0, z1 = 0;
+		for (let u = 0; u < n; u++) { x0 = Math.min(x0, roz.x[u]); x1 = Math.max(x1, roz.x[u]); y0 = Math.min(y0, roz.y[u]); y1 = Math.max(y1, roz.y[u]); z0 = Math.min(z0, z[u]); z1 = Math.max(z1, z[u]); }
+		const k = z1 > z0 ? NOTE_MAP_3D.hloubkaPodil * Math.max(x1 - x0, y1 - y0, 1e-6) / (z1 - z0) : 0;
+		for (let u = 0; u < n; u++) z[u] *= k;
+		return z;
+	}
+	// geometrie Note map: pásy dendritů (body z bodyDendritu se solí cesta#uzel jako 2D, y nahoru, z lineárně mezi uzly; šířky
+	// a zúžení jako kresliDendrit, meze px dělá shader pásů), body uzlů; vše posunuté o (bod poznámky − počátek) / s
+	function sestavGeometriiNm() {
+		const p = nm!, { strom, roz } = p, n = strom.uzly.length, z = p.zLok, db = p.buf;
+		const P = poziceUzlu(p.uzel);
+		p.pocatek = poziceUzlu(p.uzel);   // posuvný počátek: bod poznámky
+		const ox = (P[0] - p.pocatek[0]) / p.s, oy = (P[1] - p.pocatek[1]) / p.s, oz = (P[2] - p.pocatek[2]) / p.s;
+		const barvy = p.barvy(), barvyUzlu = Array.from({ length: n }, (_, u) => j.hexNaRgb(barvaUzluNoteMap(roz, barvy, u)).map((v: number) => v / 255));
+		const poz: number[] = [], tecna: number[] = [], strana: number[] = [], sirkaV: number[] = [], barva: number[] = [], uzel: number[] = [];
+		for (let u = 0; u < n; u++) {
+			const r = roz.rodicVetve[u];
+			if (r < 0) continue;
+			const kusu = bodyDendritu(db, roz.x[r], roz.y[r], roz.hloubka[r] === 0 ? null : roz.smer[r], roz.x[u], roz.y[u], roz.smer[u], strom.cesta + '#' + u);
+			if (kusu < 0) continue;
+			const w1 = roz.tloustka[u], w0 = Math.max(w1, Math.min(roz.tloustka[r] * 0.85, w1 * 1.8)), [cr, cg, cb] = barvyUzlu[u];
+			const bod = (q: number) => [ox + db.x[q], oy - db.y[q], oz + z[r] + (z[u] - z[r]) * q / kusu];
+			const pridej = (q: number, st: number) => {
+				const a = bod(q), b0 = bod(Math.max(0, q - 1)), b1 = bod(Math.min(kusu, q + 1));
+				poz.push(a[0], a[1], a[2]); tecna.push(b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]);
+				strana.push(st); sirkaV.push(w0 + (w1 - w0) * q / kusu); barva.push(cr, cg, cb); uzel.push(u);
+			};
+			if (uzel.length) pridej(0, -1);   // degenerovaný přechod od předchozího pásu
+			for (let q = 0; q <= kusu; q++) { pridej(q, -1); pridej(q, 1); }
+			pridej(kusu, 1);
+		}
+		const pozBodu = new Float32Array(n * 3), barvaBodu = new Float32Array(n * 3), vel = new Float32Array(n);
+		let dosah = 1;
+		for (let u = 0; u < n; u++) {
+			pozBodu[u * 3] = ox + roz.x[u]; pozBodu[u * 3 + 1] = oy - roz.y[u]; pozBodu[u * 3 + 2] = oz + z[u];
+			barvaBodu.set(barvyUzlu[u], u * 3); vel[u] = roz.tloustka[u] * 0.55;
+			dosah = Math.max(dosah, Math.hypot(roz.x[u], roz.y[u], z[u]));
+		}
+		p.verze++;
+		p.pasUzel = new Int32Array(uzel); p.pasVrcholu = uzel.length; p.pozBodu = pozBodu; p.dosah = dosah * 1.3; p.viditelny = new Uint8Array(0);
+		nahrajNm('nmPasPoz', new Float32Array(poz)); nahrajNm('nmPasTecna', new Float32Array(tecna)); nahrajNm('nmPasStrana', new Float32Array(strana));
+		nahrajNm('nmPasSirka', new Float32Array(sirkaV)); nahrajNm('nmPasBarva', new Float32Array(barva)); nahrajNm('nmPasStav', new Float32Array(uzel.length), true);
+		nahrajNm('nmBodPoz', pozBodu); nahrajNm('nmBodBarva', barvaBodu); nahrajNm('nmBodVel', vel); nahrajNm('nmBodStav', new Float32Array(n), true); nahrajNm('nmBodDruh', new Float32Array(n));
+	}
+	// sémantický zoom jako 2D: z = 0,42 × vzdálenost záběru otevření / vzdálenost kamery
+	function zNm() { return prahyZoomu().otevreni * nm!.dOtevreni / Math.max(1e-12, vzdalenost()); }
+	// viditelnost uzlů při z (věty až od prahu textu) na vrcholy pásů a body; nahrává se jen při změně
+	function aktualizujViditelnostNm(z: number) {
+		const p = nm!, vid = viditelneUzlyNoteMap(p.strom, p.roz, z), n = vid.length;
+		if (p.viditelny.length === n && vid.every((v, u) => v === p.viditelny[u])) return;
+		p.viditelny = vid;
+		const pasStav = new Float32Array(p.pasVrcholu), bodStav = new Float32Array(n);
+		for (let v = 0; v < p.pasVrcholu; v++) { const u = p.pasUzel[v]; pasStav[v] = vid[u] ? p.alfa[u] : 0; }
+		for (let u = 0; u < n; u++) bodStav[u] = vid[u] && p.roz.hloubka[u] > 0 ? 1 : 0;
+		nahrajNm('nmPasStav', pasStav, true); nahrajNm('nmBodStav', bodStav, true);
+	}
+	// ladění pixelů (ladeni.vzorekNoteMap): běžný snímek kresliGl jednou celý a jednou s vynechanou částí Note map; rozdíl pixelů
+	// je příspěvek té části v běžném snímku. Mimo vzorek null (kreslí se vše, co pustí parametry pasy/body)
+	let vynechatNm: 'pasy' | 'body' | null = null;
+	// pasy/body = false: bez draw callů pásů / bodů (projekce popisků p.mvp a viditelnost zůstanou); běžný snímek kreslí obojí
+	function kresliPoznamkuGl(pasy = true, body = true) {
+		const p = nm!, s = p.s, dL = vzdalenost() / s, kreslitPasy = pasy && vynechatNm !== 'pasy', kreslitBody = body && vynechatNm !== 'body';
+		// kamera přepočtená k posuvnému počátku: oko a cíl v jednotkách Note map relativně k bodu poznámky
+		const mvL = pohledovaMatice(nasob(sub(kam, p.pocatek), 1 / s), nasob(sub(cil, p.pocatek), 1 / s), nahoru);
+		const projL = perspektivniMatice(ZORNY_UHEL, sirka / Math.max(1, vyska), Math.max(1e-3, dL * 0.01), dL + p.dosah * 2);
+		p.mvp = nasobMatice(projL, mvL);
+		aktualizujViditelnostNm(zNm());
+		if (kreslitPasy) {
+		gl.useProgram(progPasy.program);
+		gl.uniformMatrix4fv(progPasy.u.uMv, false, mvL); gl.uniformMatrix4fv(progPasy.u.uProj, false, projL); gl.uniform1f(progPasy.u.uMeritko, meritkoCss);
+		gl.uniform2f(progPasy.u.uMlha, 1e9, 2e9); gl.uniform2f(progPasy.u.uBlizko, dL * BLIZKO_CAR[0], dL * BLIZKO_CAR[1]);
+		pripojAtributNm(progPasy, 'aPoz', 'nmPasPoz', 3); pripojAtributNm(progPasy, 'aTecna', 'nmPasTecna', 3); pripojAtributNm(progPasy, 'aStrana', 'nmPasStrana', 1);
+		pripojAtributNm(progPasy, 'aSirka', 'nmPasSirka', 1); pripojAtributNm(progPasy, 'aBarva', 'nmPasBarva', 3); pripojAtributNm(progPasy, 'aStav', 'nmPasStav', 1);
+		for (const pr of [PAS_JADRO, PAS_ZARE]) {
+			gl.uniform1f(progPasy.u.uNasobek, pr.nasobek); gl.uniform1f(progPasy.u.uMinPx, pr.minPx); gl.uniform1f(progPasy.u.uMaxPx, pr.maxPx); gl.uniform1f(progPasy.u.uAlfa, pr.alfa); gl.uniform1f(progPasy.u.uMekky, pr === PAS_ZARE ? 1 : 0);
+			if (p.pasVrcholu) gl.drawArrays(gl.TRIANGLE_STRIP, 0, p.pasVrcholu);
+		}
+		}
+		if (!kreslitBody) return;
+		gl.useProgram(progBody.program);
+		gl.uniformMatrix4fv(progBody.u.uMvp, false, p.mvp); gl.uniformMatrix4fv(progBody.u.uMv, false, mvL);
+		gl.uniform1f(progBody.u.uMeritko, meritkoCss * dpr); gl.uniform2f(progBody.u.uMlha, 1e9, 2e9); gl.uniform1f(progBody.u.uMaxBod, maxBod); gl.uniform1f(progBody.u.uPevnePx, 0);
+		pripojAtributNm(progBody, 'aPoz', 'nmBodPoz', 3); pripojAtributNm(progBody, 'aBarva', 'nmBodBarva', 3); pripojAtributNm(progBody, 'aVel', 'nmBodVel', 1);
+		pripojAtributNm(progBody, 'aStav', 'nmBodStav', 1); pripojAtributNm(progBody, 'aDruh', 'nmBodDruh', 1);
+		gl.drawArrays(gl.POINTS, 0, p.strom.uzly.length);
+	}
+	// popisky Note map: promítnutí z týchž dat jako GPU (Float32Array pozic a matice k počátku), pravidla a kolize jako 2D
+	function kresliPopiskyPoznamky() {
+		const p = nm!, m = p.mvp, n = p.strom.uzly.length, q = p.pozBodu;
+		if (!m) return;
+		stredPlochyNm();   // střed volné plochy pro převod záběru při změně velikosti
+		for (let u = 0; u < n; u++) {
+			const x = q[u * 3], y = q[u * 3 + 1], z = q[u * 3 + 2], w = m[3] * x + m[7] * y + m[11] * z + m[15];
+			if (!(w > 0)) { p.bodX[u] = p.bodY[u] = NaN; continue; }
+			p.bodX[u] = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w * 0.5 + 0.5) * sirka;
+			p.bodY[u] = (0.5 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w * 0.5) * vyska;
+		}
+		const z = zNm(), mPx = p.s * meritkoCss / Math.max(1e-12, vzdalenost()), c = pctx;
+		const r = (u: number) => Math.min(7, Math.max(2, p.roz.tloustka[u] * mPx * 0.55));
+		c.save();
+		if (p.vybrany >= 0 && p.viditelny[p.vybrany] && Number.isFinite(p.bodX[p.vybrany])) {
+			c.strokeStyle = '#ffffff'; c.lineWidth = 2; c.globalAlpha = 1;
+			c.beginPath(); c.arc(p.bodX[p.vybrany], p.bodY[p.vybrany], r(p.vybrany) + 3.5, 0, Math.PI * 2); c.stroke();
+		}
+		const rozpocet = Math.min(j.MAX_POPISKU, Math.round(j.rozpocetPopiskuZaklad(sirka, vyska) * Math.pow(Math.max(1, z / prahyZoomu().otevreni), j.RUST_POPISKU_SE_ZOOMEM)));
+		const { popisky, vynechano } = kresliPopiskyNoteMap(c, { strom: p.strom, roz: p.roz, bodX: p.bodX, bodY: p.bodY, m: mPx, priblizeni: z / prahyZoomu().otevreni,
+			barvy: p.barvy(), sirka, vyska, plochaPopisku: p.plocha(), vybrany: p.vybrany, buf: p.buf, sirkaTextu: j.sirkaTextu }, z, p.viditelny, rozpocet);
+		c.restore();
+		const body: { id: number; x: number; y: number; r: number }[] = [];
+		for (let u = 0; u < n; u++) if (p.viditelny[u] && p.roz.hloubka[u] > 0 && Number.isFinite(p.bodX[u])) body.push({ id: u, x: p.bodX[u], y: p.bodY[u], r: Math.max(r(u) + 3.5, 6) });
+		p.vysledek = { z, popisky, body, vynechano }; p.snimek = snimku; p.tKrouzeni = casKrouzeni;
+		j.zPoznamky?.(z);
+	}
+	// --- lety Note map: vzdálenost kamery v ln mezi konci se stropem poměru za snímek, kotva (bod poznámky nebo cíl ponoru) se po
+	// plátně posouvá lineárně (q = poloha v podílu meritkoCss, a = hloubka kotvy za cílem v podílu vzdálenosti), orientace slerpem
+	function bazeKamery(k: Kamera3d) {
+		const f = jednotkovy(sub(k.cil, k.kam));
+		let bok = kriz(f, k.nahoru);
+		if (delka(bok) < 1e-9) bok = kriz(f, Math.abs(f[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
+		bok = jednotkovy(bok);
+		return { f, bok, up: kriz(bok, f) };
+	}
+	// hloubka bodu A před okem kamery k v podílu její vzdálenosti (≤ 0: v rovině oka nebo za ní)
+	function hloubkaKotvy(k: Kamera3d, A: number[]) { return skalar(sub(A, k.kam), bazeKamery(k).f) / Math.max(1e-12, delka(sub(k.kam, k.cil))); }
+	function bezpecnaKotva(k: Kamera3d, A: number[]) { return hloubkaKotvy(k, A) >= NOTE_MAP_3D.minHloubkaKotvy; }
+	// kotva ve skutečné hloubce (volá se jen pro bezpečnou kotvu): interpolace pak v e = 0 i e = 1 dá přesně výchozí a cílovou kameru
+	function kotvaVKamere(k: Kamera3d, A: number[]) {
+		const { f, bok, up } = bazeKamery(k), d = delka(sub(k.kam, k.cil)), rel = sub(A, k.kam), hloubka = skalar(rel, f);
+		return { q: [skalar(rel, bok) / hloubka, skalar(rel, up) / hloubka], a: (hloubka - d) / d };
+	}
+	function svetNm(u: number) { const p = nm!, P = poziceUzlu(p.uzel); return [P[0] + p.roz.x[u] * p.s, P[1] - p.roz.y[u] * p.s, P[2] + p.zLok[u] * p.s]; }
+	// střed volné plochy jako poloha na plátně v podílu meritkoCss (y nahoru): záběr a ponor míří tam, ne do středu plátna
+	function stredPlochyNm() { const [x0, y0, x1, y1] = nm!.plocha(), q = [((x0 + x1) / 2 - sirka / 2) / meritkoCss, -((y0 + y1) / 2 - vyska / 2) / meritkoCss]; nm!.stredPlochy = q; return q; }
+	const kopieKamery = (k: Kamera3d): Kamera3d => ({ kam: k.kam.slice(), cil: k.cil.slice(), nahoru: k.nahoru.slice() });
+	const posunKamery = (k: Kamera3d, o: number[]): Kamera3d => ({ kam: add(k.kam, o), cil: add(k.cil, o), nahoru: k.nahoru.slice() });
+	// jeden úsek letu od kamery od ke kameře doK s kotvou A, která je v obou bezpečně před okem
+	function usekLetuNm(od: Kamera3d, doK: Kamera3d, A: number[], dalsi: LetNoteMap3d['dalsi'], konec: LetNoteMap3d['konec'], navrat: boolean, poTe: LetNoteMap3d['poTe']): LetNoteMap3d {
+		const dOd = delka(sub(od.kam, od.cil)), dDo = delka(sub(doK.kam, doK.cil));
+		// rozsah letu v ln: vzdálenost kamery i skutečná hloubka kotvy (d · (1 + a)), podle většího se natáhne trvání
+		const k0 = kotvaVKamere(od, A), k1 = kotvaVKamere(doK, A), rozsah = Math.max(Math.abs(Math.log(dDo / dOd)), Math.abs(Math.log(dDo * (1 + k1.a) / (dOd * (1 + k0.a)))));
+		const l: LetNoteMap3d = { qDelka: Math.hypot(k1.q[0] - k0.q[0], k1.q[1] - k0.q[1]), start: okno.performance.now(), trvani: Math.max(NOTE_MAP_3D.trvaniMs, rozsah / Math.log(NOTE_MAP_3D.maxPomerSnimku) * NOTE_MAP_3D.snimekMs * 1.5), e: 0,
+			lnOd: Math.log(dOd), lnDo: Math.log(dDo), dirOd: jednotkovy(sub(od.kam, od.cil)), dirDo: jednotkovy(sub(doK.kam, doK.cil)), nahoruOd: od.nahoru.slice(), nahoruDo: doK.nahoru.slice(),
+			kotva: A.slice(), q0: k0.q, q1: k1.q, a0: k0.a, a1: k1.a, cilKamera: kopieKamery(doK), navrat, poTe, dalsi, konec, sledovane: [] };
+		// vybraný uzel Note map (kotva pod prahem minHloubkaKotvy jde přes mezizáběr s kotvou v cíli kamery, vybraná věta u oka by
+		// pak skočila měřítkem): sleduje se, když je před okem na celém úseku (vzorky po 1/32), jinak by strop kroku u roviny oka
+		// let zastavil
+		const B = nm && nm.vybrany >= 0 && nm.vybrany < nm.strom.uzly.length ? svetNm(nm.vybrany) : null;
+		if (B) {
+			let pred = true;
+			for (let i = 0; i <= 32 && pred; i++) pred = hloubkaBodu(i === 0 ? od : i === 32 ? doK : kameraLetuNm(l, i / 32), B) > 0;
+			if (pred) l.sledovane.push(B);
+		}
+		return l;
+	}
+	// Let ke kameře doK s kotvou A. Kotva bezpečně před okem na obou koncích = jeden úsek ve skutečné hloubce. Kotva u roviny oka
+	// nebo za ní (po ruční rotaci nebo posunu) = bezpečný mezizáběr: směr a cíl cílové kamery, vzdálenost aspoň 1,25× rozestup
+	// obou cílů, takže výchozí cíl leží před okem v ≥ 0,2 vzdálenosti. První úsek drží kotvu (nebo výchozí cíl), druhý kotvu (nebo
+	// cílový cíl); oba konce každého úseku jsou skutečné kamery, let tak na začátku ani na konci neskočí.
+	function zacniLetNm(doK: Kamera3d, A: number[], navrat: boolean, poTe: ((dokonceno: boolean) => void) | null) {
+		let_ = null!; kotvaKrouzeni = null!;
+		const od = { kam: kam.slice(), cil: cil.slice(), nahoru: nahoru.slice() }, konec = { kamera: kopieKamery(doK), kotva: A.slice() };
+		if (bezpecnaKotva(od, A) && bezpecnaKotva(doK, A)) letNm = usekLetuNm(od, doK, A, null, konec, navrat, poTe);
+		else {
+			const dDo = delka(sub(doK.kam, doK.cil)), dm = Math.max(dDo, delka(sub(od.cil, doK.cil)) * 1.25);
+			const mezi = dm > dDo * (1 + 1e-9) ? { kam: add(doK.cil, nasob(jednotkovy(sub(doK.kam, doK.cil)), dm)), cil: doK.cil.slice(), nahoru: doK.nahoru.slice() } : null;
+			const k1 = mezi ?? doK, kotva1 = bezpecnaKotva(od, A) && bezpecnaKotva(k1, A) ? A : od.cil;
+			const dalsi = mezi ? { doK: kopieKamery(doK), kotva: bezpecnaKotva(mezi, A) && bezpecnaKotva(doK, A) ? A.slice() : doK.cil.slice() } : null;
+			letNm = usekLetuNm(od, k1, kotva1, dalsi, konec, navrat, poTe);
+		}
+		posledniVstup = okno.performance.now();
+		pozadujSnimek();
+	}
+	// kamera letu l v průběhu e: vzdálenost v ln, kotva po plátně lineárně (q) v hloubce d · (1 + a) s lineárním a, směr slerpem
+	function kameraLetuNm(l: LetNoteMap3d, e: number): Kamera3d {
+		const cosT = sevri(skalar(l.dirOd, l.dirDo), -1, 1), theta = Math.acos(cosT);
+		let osa = kriz(l.dirOd, l.dirDo);
+		if (delka(osa) < 1e-9) osa = cosT < 0 ? jednotkovy(l.nahoruOd) : [0, 1, 0];
+		osa = jednotkovy(osa);
+		const dir = theta > 1e-9 ? jednotkovy(otocKolem(l.dirOd, osa, theta * e)) : l.dirOd;
+		const nahRot = theta > 1e-9 ? otocKolem(l.nahoruOd, osa, theta * e) : l.nahoruOd;
+		const nah = add(nasob(nahRot, 1 - e), nasob(l.nahoruDo, e));
+		const f = nasob(dir, -1), bazeK = bazeKamery({ kam: dir, cil: [0, 0, 0], nahoru: delka(nah) > 1e-9 ? nah : l.nahoruDo });
+		const d = Math.exp(l.lnOd + (l.lnDo - l.lnOd) * e), qx = l.q0[0] + (l.q1[0] - l.q0[0]) * e, qy = l.q0[1] + (l.q1[1] - l.q0[1]) * e;
+		const a = (l.a0 + (l.a1 - l.a0) * e) * d, hloubka = d + a;
+		const c = sub(sub(l.kotva, add(nasob(bazeK.bok, qx * hloubka), nasob(bazeK.up, qy * hloubka))), nasob(f, a));
+		return { kam: add(c, nasob(dir, d)), cil: c, nahoru: bazeK.up };
+	}
+	// skutečná hloubka bodu A před okem kamery k (podél směru pohledu, světové jednotky; ≤ 0 v rovině oka nebo za ní)
+	function hloubkaBodu(k: Kamera3d, A: number[]) { return skalar(sub(A, k.kam), bazeKamery(k).f); }
+	function krokLetuNm(cas: number) {
+		const l = letNm!, rozsah = Math.abs(l.lnDo - l.lnOd);
+		let e = hladceKubicky(sevri((cas - l.start) / l.trvani, 0, 1));
+		if (rozsah > 0) e = Math.min(e, l.e + Math.log(NOTE_MAP_3D.maxPomerSnimku) / rozsah);
+		if (l.qDelka > 0) e = Math.min(e, l.e + NOTE_MAP_3D.maxPosunSnimku * Math.min(sirka, vyska) / meritkoCss / l.qDelka);
+		// strop podle skutečné hloubky sledovaného bodu (kotvy): její hloubka v kameře nového snímku proti kameře minulého snímku
+		// v poměru ≤ maxPomerSnimku (měřítko kotvy na plátně ~ 1 / hloubka). Kotva na ose se stejnou vzdáleností kamery na obou
+		// koncích přeskočí oba stropy výše; zpožděný snímek (e skočí o půl letu) by bez tohoto stropu skočil měřítkem.
+		// Stejně se hlídá vybraný uzel Note map před okem (l.sledovane): pod prahem kotvy je kotvou úseku cíl kamery, ne uzel.
+		const akt = { kam, cil, nahoru }, meze = Math.log(NOTE_MAP_3D.maxPomerSnimku);
+		const body = [l.kotva, ...l.sledovane].map((B) => ({ B, h0: hloubkaBodu(akt, B) })).filter((b) => b.h0 > 0);
+		const vMezich = (x: number) => {
+			const k = x >= 1 ? l.cilKamera : kameraLetuNm(l, x);
+			return body.every(({ B, h0 }) => { const h = hloubkaBodu(k, B); return h > 0 && Math.abs(Math.log(h / h0)) <= meze + 1e-12; });
+		};
+		if (body.length && e > l.e && !vMezich(e)) {
+			let lo = l.e, hi = e;
+			for (let i = 0; i < 48; i++) { const s = (lo + hi) / 2; if (vMezich(s)) lo = s; else hi = s; }
+			e = lo;
+		}
+		l.e = e;
+		if (e >= 1) {
+			kam = l.cilKamera.kam.slice(); cil = l.cilKamera.cil.slice(); nahoru = l.cilKamera.nahoru.slice();
+			if (l.dalsi) { letNm = usekLetuNm(kopieKamery(l.cilKamera), l.dalsi.doK, l.dalsi.kotva, null, l.konec, l.navrat, l.poTe); return; }   // mezizáběr dosažen
+			letNm = null; posledniVstup = cas; kotvaKrouzeni = null!;
+			l.poTe?.(true); j.aktualizujCelek?.();
+			return;
+		}
+		const k = kameraLetuNm(l, e);
+		cil = k.cil; kam = k.kam; nahoru = k.nahoru;
+	}
+	function otevriPoznamku3d(v: VstupPoznamky3d) {
+		if (zniceno || !aktivni || !rozlozeni || !gl || ztracen || !stav || !v || !v.strom || !v.strom.uzly.length || v.uzel < 0 || v.uzel >= pocet) return false;
+		if (nm) zavriPoznamku3d(null);
+		const n = v.strom.uzly.length, alfa = new Float32Array(n);
+		for (let u = 0; u < n; u++) alfa[u] = v.strom.uzly[u].druh === 'veta' ? 0.5 : v.roz.hloubka[u] <= 1 ? 1 : 0.85;   // jako kresliNoteMapu
+		nm = { uzel: v.uzel, strom: v.strom, roz: v.roz, barvy: v.barvy, plocha: v.plocha, s: NOTE_MAP_3D.polomer / Math.max(1, v.roz.polomer), pocatek: [0, 0, 0],
+			zLok: hloubkaNoteMap(v.strom, v.roz), alfa, dosah: 1, pasUzel: new Int32Array(0), pasVrcholu: 0, pozBodu: new Float32Array(0), viditelny: new Uint8Array(0),
+			dOtevreni: 1, vybrany: -1, navrat: false, mvp: null, bodX: new Float64Array(n).fill(NaN), bodY: new Float64Array(n).fill(NaN), vysledek: null, snimek: -1, tKrouzeni: 0, buf: vytvorBufferDendritu(), verze: 0,
+			posun: [0, 0, 0], stredPlochy: null };
+		sestavGeometriiNm();
+		// záběr otevření: zepředu (jako 2D), obal Note map do NOTE_MAP_3D.zaber volné plochy, střed obalu do středu volné plochy
+		const p = nm, P = poziceUzlu(p.uzel), [x0, y0, x1, y1] = p.roz.obal, [fx0, fy0, fx1, fy1] = p.plocha();
+		const d = Math.max((x1 - x0) * p.s * meritkoCss / (NOTE_MAP_3D.zaber * Math.max(1, fx1 - fx0)), (y1 - y0) * p.s * meritkoCss / (NOTE_MAP_3D.zaber * Math.max(1, fy1 - fy0)));
+		const [qx, qy] = stredPlochyNm(), c = [P[0] + (x0 + x1) / 2 * p.s - qx * d, P[1] - (y0 + y1) / 2 * p.s - qy * d, P[2]];
+		p.dOtevreni = d;
+		spinave = true;
+		zacniLetNm({ kam: [c[0], c[1], c[2] + d], cil: c, nahoru: [0, 1, 0] }, P, false, null);
+		return true;
+	}
+	// ponor na úroveň sémantického zoomu (Headings / Bullets / Sentences): kotva = vybraný uzel Note map (jinak cíl kamery) do
+	// středu volné plochy, vzdálenost podle z, směr pohledu zůstane
+	function ponorPoznamky(z: number, uzelCile: number) {
+		const p = nm;
+		if (!p || p.navrat || !(z > 0) || !rozlozeni) return;
+		const d = p.dOtevreni * prahyZoomu().otevreni / z, A = uzelCile >= 0 && uzelCile < p.strom.uzly.length ? svetNm(uzelCile) : cil.slice();
+		const dir = jednotkovy(sub(kam, cil)), { bok, up } = bazeKamery({ kam, cil, nahoru }), [qx, qy] = stredPlochyNm();
+		const c = sub(A, add(nasob(bok, qx * d), nasob(up, qy * d)));
+		zacniLetNm({ kam: add(c, nasob(dir, d)), cil: c, nahoru: up }, A, false, null);
+	}
+	// Esc a Back to vault: let zpět na kameru z doby otevření s kotvou ve vybraném uzlu Note map (jinak v cíli kamery uprostřed
+	// plátna), takže sledovaný uzel nejede za bodem poznámky mimo plátno; poTe(true) po doletu, poTe(false) při přerušení
+	function navratPoznamky(kamera: unknown, poTe: (dokonceno: boolean) => void) {
+		const p = nm, k = platnaKamera3d(kamera);
+		if (!p || !k || !rozlozeni) return false;
+		p.navrat = true;
+		zacniLetNm(posunKamery(k, p.posun), p.vybrany >= 0 ? svetNm(p.vybrany) : cil.slice(), true, poTe);
+		return true;
+	}
+	// zavření: buffery Note map pryč, vault zpět bez ztlumení; platná kamera (obnova z doby otevření) se nastaví bez letu
+	function zavriPoznamku3d(kamera: unknown) {
+		if (!nm) return;
+		uvolniBufferyNm();
+		const posun = nm.posun;
+		nm = null; letNm = null;
+		const k0 = platnaKamera3d(kamera), k = k0 ? posunKamery(k0, posun) : null;   // kamera z doby otevření posunutá s poznámkou (otočení)
+		if (k && rozlozeni) { kam = k.kam; cil = k.cil; nahoru = k.nahoru; let_ = null!; kotvaKrouzeni = null!; }
+		spinave = true;
+		pozadujSnimek();
+	}
+	// Otočení, natažení nebo změna velikosti s otevřenou Note map: bod poznámky se v novém rozložení posune (delta, geometrii už
+	// přestavěl prepocitejRozlozeni), plátno a volná plocha mají nový rozměr. Kamera i cíl letu se převedou kolem referenčního bodu
+	// v jeho skutečné hloubce: aktuální kamera kolem sledovaného bodu (kotva běžícího letu, jinak vybraný uzel Note map), cílová
+	// kamera letu kolem koncové kotvy; bez něj (nebo v rovině oka a za ní) bod v rovině cíle pod středem staré volné plochy. Bod se
+	// posune s poznámkou, jeho poloha v px vůči středu volné plochy i měřítko v px zůstanou (hloubka × k), sémantický zoom taky
+	// (vzdálenost cíle i dOtevreni × k, k = poměr meritkoCss; 2D drží k). Kamera vaultu k návratu se jen posune s poznámkou
+	// (navratPoznamky, zavriPoznamku3d). Rozběhnutý let pokračuje z převedené kamery k převedenému cíli.
+	// Vybraný uzel, který byl na starém plátně vidět, se navíc omezí do nové volné plochy (odsazení 4 % kratší strany): posune se
+	// jen kamera do strany, hloubka a měřítko v px zůstanou.
+	function prevedNoteMapPoZmene(pred: { m: number; q: number[]; P: number[]; w: number; h: number }) {
+		const p = nm!, delta = sub(p.pocatek, pred.P), k = meritkoCss / pred.m, q = stredPlochyNm();
+		// jen jiný rozměr plátna (meritkoCss, střed volné plochy i bod stejné): běžící let i kroužení beze změny, bez letu jen sevření
+		// vybraného uzlu do nové volné plochy níž
+		const jenRozmer = shodnyBod(delta, [0, 0, 0]) && Math.abs(k - 1) <= 1e-12 && shodnyBod(q, pred.q);
+		if (jenRozmer && (letNm || (pred.w === sirka && pred.h === vyska))) return;
+		p.posun = add(p.posun, delta); p.dOtevreni *= k;
+		// B = referenční bod ve starých souřadnicích (null = bod v rovině cíle pod středem staré volné plochy)
+		const prevod = (c: Kamera3d, B: number[] | null, omez = false): Kamera3d => {
+			const { f, bok, up } = bazeKamery(c), d = delka(sub(c.kam, c.cil)), d2 = d * k;
+			const hB = B ? skalar(sub(B, c.kam), f) : 0;
+			const R = B && hB > 1e-6 * d ? B : add(add(c.cil, nasob(bok, pred.q[0] * d)), nasob(up, pred.q[1] * d));
+			const r = sub(R, c.kam), h = skalar(r, f), h2 = h * k;
+			const s2 = [q[0] + (skalar(r, bok) / h - pred.q[0]) / k, q[1] + (skalar(r, up) / h - pred.q[1]) / k];
+			if (omez && R === B) {
+				const x0 = pred.w / 2 + skalar(r, bok) / h * pred.m, y0 = pred.h / 2 - skalar(r, up) / h * pred.m;
+				if (x0 >= 0 && x0 <= pred.w && y0 >= 0 && y0 <= pred.h) {   // byl vidět: výsledek do nové volné plochy
+					const [fx0, fy0, fx1, fy1] = p.plocha(), o = 0.04 * Math.max(0, Math.min(fx1 - fx0, fy1 - fy0));
+					const x = sevri(sirka / 2 + s2[0] * meritkoCss, fx0 + o, Math.max(fx0 + o, fx1 - o)), y = sevri(vyska / 2 - s2[1] * meritkoCss, fy0 + o, Math.max(fy0 + o, fy1 - o));
+					s2[0] = (x - sirka / 2) / meritkoCss; s2[1] = -(y - vyska / 2) / meritkoCss;
+				}
+			}
+			const kam2 = sub(add(R, delta), add(add(nasob(f, h2), nasob(bok, s2[0] * h2)), nasob(up, s2[1] * h2)));
+			return { kam: kam2, cil: add(kam2, nasob(f, d2)), nahoru: c.nahoru.slice() };
+		};
+		const sledovany = letNm ? letNm.kotva : p.vybrany >= 0 && p.vybrany < p.strom.uzly.length ? sub(svetNm(p.vybrany), delta) : null;
+		const t = prevod({ kam, cil, nahoru }, sledovany, !letNm && sledovany !== null);
+		kam = t.kam; cil = t.cil; nahoru = t.nahoru;
+		if (!jenRozmer) kotvaKrouzeni = null!;   // sevření posune kameru i cíl stejně, kotva kroužení (kam − cil) platí dál
+		if (letNm) {
+			const l = letNm;
+			letNm = null;
+			zacniLetNm(l.navrat ? posunKamery(l.konec.kamera, delta) : prevod(l.konec.kamera, l.konec.kotva), add(l.konec.kotva, delta), l.navrat, l.poTe);
+		}
+		spinave = true;
+	}
+	function nastavStromPoznamky3d(strom: StromPoznamky, roz: RozlozeniNoteMap) {
+		const p = nm;
+		if (!p || !strom || !strom.uzly.length || !gl || ztracen) return;
+		const n = strom.uzly.length, alfa = new Float32Array(n);
+		for (let u = 0; u < n; u++) alfa[u] = strom.uzly[u].druh === 'veta' ? 0.5 : roz.hloubka[u] <= 1 ? 1 : 0.85;
+		Object.assign(p, { strom, roz, alfa, s: NOTE_MAP_3D.polomer / Math.max(1, roz.polomer), zLok: hloubkaNoteMap(strom, roz), bodX: new Float64Array(n).fill(NaN), bodY: new Float64Array(n).fill(NaN), vysledek: null });
+		if (p.vybrany >= n) p.vybrany = -1;
+		sestavGeometriiNm();
 		pozadujSnimek();
 	}
 
@@ -1418,6 +1829,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 	function destroy() {
 		if (zniceno) return;
 		zniceno = true; vypni();
+		if (nm) zavriPoznamku3d(null);
 		for (const p of posluchace) p.cil.removeEventListener(p.typ, p.fn, p.volby);
 		posluchace.length = 0;
 		uvolniZdroje();
@@ -1445,14 +1857,29 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 	return {
 		get podporovano() { return podporovano; }, get duvodNepodpory() { return duvodNepodpory; }, get aktivni() { return aktivni; },
 		jeCelek: () => !!rozlozeni && vzdalenost() >= dZakladni * 0.99, detailZmeniZaber,
+		// Note map ve 3D (C1)
+		otevriPoznamku: otevriPoznamku3d, ponorPoznamky, navratPoznamky, zavriPoznamku: zavriPoznamku3d, nastavStromPoznamky: nastavStromPoznamky3d,
+		vyberUzelPoznamky(u: number) { if (nm) { nm.vybrany = u >= 0 && u < nm.strom.uzly.length ? u : -1; pozadujSnimek(); } },
+		obnovUzelPoznamky(u: number) { if (nm) nm.uzel = u; },
+		get poznamkaOtevrena() { return nm !== null; },
 		stavKamery, obnovKameru, zapni, vypni, destroy, pozastav, obnovVelikost, zneplatni, zmenData, letNa, celek, pozadujSnimek, zmenVelikost, nastavKrouzeni, get krouzeni() { return krouzeniZapnute; },
 		// Diagnostika patří instanci, bez vazby na hash celého okna.
 		ladeni: {
 			get tagy() { return { body: bodyTagu, zasahy: zasahyTagu }; },
+			// Note map ve 3D: poslední vykreslený snímek (z, body a popisky na plátně), posuvný počátek, záběr otevření a strop přiblížení
+			get poznamka() {
+				if (!nm) return { otevrena: false };
+				const p = nm, v = p.vysledek;
+				return { otevrena: true, uzel: p.uzel, z: v ? v.z : null, d: rozlozeni ? vzdalenost() : 0, dOtevreni: p.dOtevreni, dMin: p.dOtevreni / NOTE_MAP_3D.maxPriblizeni, s: p.s,
+					pocatek: p.pocatek.slice(), snimek: p.snimek, tKrouzeni: p.tKrouzeni, navrat: p.navrat, vybrany: p.vybrany, uzlu: p.strom.uzly.length, pasVrcholu: p.pasVrcholu, verze: p.verze,
+					bodyVsech: [Array.from(p.bodX), Array.from(p.bodY)], popisky: v ? v.popisky.map((o) => ({ ...o })) : [], body: v ? v.body.map((b) => ({ ...b })) : [], vynechano: v ? v.vynechano : 0 };
+			},
+			// světová poloha uzlu Note map (bod poznámky + lokální × s), null bez otevřené Note map
+			svetUzluPoznamky(u: number) { return nm && rozlozeni && u >= 0 && u < nm.strom.uzly.length ? svetNm(u) : null; },
 			get pozice() { return rozlozeni ? Array.from(rozlozeni.poz) : null; },
 			get pripraveno() { return aktivni && !!rozlozeni && !!stav; }, get rozlozeniMs() { return rozlozeniMs; }, get R() { return rozlozeni ? rozlozeni.R : 0; },
 			get kamera() { return { kam: kam.slice(), cil: cil.slice(), nahoru: nahoru.slice(), vzdalenost: rozlozeni ? vzdalenost() : 0 }; },
-			get leti() { return !!let_; }, get krouzi() { return !!kotvaKrouzeni; }, get snimku() { return snimku; }, get posledniSnimekMs() { return posledniSnimekMs; },
+			get leti() { return !!let_ || !!letNm; }, get krouzi() { return !!kotvaKrouzeni; }, get snimku() { return snimku; }, get posledniSnimekMs() { return posledniSnimekMs; },
 			get casySnimku() { return casySnimku.slice(); }, vynulujCasy() { casySnimku.length = 0; },
 			get popisky() { return [...zasahyPopisku].map(([id, o]) => ({ id, ...o })); }, get popiskyVyberu() { return [...zasahyPopiskuVyberu].map(([id, o]) => ({ id, ...o })); },
 			get zavislosti() { return { ...pocetZavislosti, pary: vybraneParyVazeb, prepocet: prepocetVazeb, prepocetMs: prepocetVazebMs }; }, get impulzu() { return impulzy.length; }, get skrytych() { let n = 0; if (skryty) for (let i = 0; i < pocet; i++) n += skryty[i]; return n; },
@@ -1508,6 +1935,45 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 					soucet += L; if (L > polDiag) dlouhych++;
 				}
 				return { paprsku: n, prumerPodil: n ? soucet / n / polDiag : 0, podilDlouhych: n ? dlouhych / n : 0, podilKoncuMimo: n ? koncuMimo / n : 0 };
+			},
+			// Note map ve 3D (C1, kolo 3): příspěvek zvolené části Note map ('pasy' nebo 'body') v běžném snímku. Týž snímek WebGL jako
+			// smyčka (prebuduj, matice, promítnutí, alfy, kresliGl se stejným časem) se nakreslí dvakrát: celý a s vynechanou částí
+			// (vynechatNm uvnitř kresliPoznamkuGl, které volá kresliGl). Rozsvíceno = pixely, kde celý snímek proti snímku bez části
+			// přidá součet RGB nad prah; pro body počet viditelných uzlů a z nich těch s takovým pixelem do 2 px od promítnutého
+			// středu. Běžné volání bez draw callů (kresliPoznamkuGl(false, false) v kresliGl) dá rozdíl 0. Pak se překreslí celý snímek.
+			vzorekNoteMap(cast: 'pasy' | 'body', prah: number = 30) {
+				if (!nm || !gl || !rozlozeni || ztracen || (cast !== 'pasy' && cast !== 'body')) return null;
+				const p = nm, cas = okno.performance.now(), w = platnoGl.width, h = platnoGl.height;
+				const snimekGl = (vynech: 'pasy' | 'body' | null) => {
+					vynechatNm = vynech;
+					try {
+						if (spinave) prebuduj();
+						spocitejMatice(); promitniVse(); spocitejAlfy();
+						kresliGl(cas);
+					} finally { vynechatNm = null; }
+					const px = new Uint8Array(w * h * 4);
+					gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+					return px;
+				};
+				const plny = snimekGl(null), bez = snimekGl(cast);
+				const sviti = (x: number, y: number) => { if (x < 0 || y < 0 || x >= w || y >= h) return false; const o = (y * w + x) * 4; return plny[o] + plny[o + 1] + plny[o + 2] - bez[o] - bez[o + 1] - bez[o + 2] > prah; };
+				let rozsviceno = 0;
+				for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (sviti(x, y)) rozsviceno++;
+				const m = p.mvp, q = p.pozBodu;
+				let bodu = 0, bodySviti = 0;
+				for (let u = 0; u < p.strom.uzly.length && m; u++) {
+					if (!p.viditelny[u] || p.roz.hloubka[u] <= 0) continue;
+					const x = q[u * 3], y = q[u * 3 + 1], z = q[u * 3 + 2], ww = m[3] * x + m[7] * y + m[11] * z + m[15];
+					if (!(ww > 0)) continue;
+					const sx = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / ww * 0.5 + 0.5) * w, sy = ((m[1] * x + m[5] * y + m[9] * z + m[13]) / ww * 0.5 + 0.5) * h;
+					if (sx < 2 || sy < 2 || sx > w - 3 || sy > h - 3) continue;
+					bodu++;
+					let ok = false;
+					for (let dy = -2; dy <= 2 && !ok; dy++) for (let dx = -2; dx <= 2 && !ok; dx++) ok = sviti(Math.round(sx) + dx, Math.round(sy) + dy);
+					if (ok) bodySviti++;
+				}
+				spinave = true; pozadujSnimek();
+				return { rozsviceno, pixelu: w * h, bodu, bodySviti };
 			},
 			// podíl rozsvícených vzorků plátna WebGL po jednom nakreslení (každý krok-tý pixel; jas = součet RGB nad prahem)
 			vzorekJasu(krok: number = 6, prah: number = 90, jenCary: boolean = false) { if (!gl || !rozlozeni || ztracen) return null; if (spinave) prebuduj(); spocitejMatice(); promitniVse(); spocitejAlfy(); kresliGl(okno.performance.now(), jenCary); const w = platnoGl.width, h = platnoGl.height, px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); let n = 0, svetle = 0; for (let y = 0; y < h; y += krok) for (let x = 0; x < w; x += krok) { const o = (y * w + x) * 4; n++; if (px[o] + px[o + 1] + px[o + 2] > prah) svetle++; } return { podil: svetle / n, vzorku: n }; }

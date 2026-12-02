@@ -21,15 +21,11 @@ export function odchylka(text: string, sul: string) {
 	return (hash32(text + '|' + sul) / 4294967295) * 2 - 1;
 }
 
-// Větev jako dendrit: zúžený tah podél bezierovy křivky, která se po délce zvlní (amplituda roste s délkou, na koncích
-// mizí; tvar drží hash soli - u vaultu cesta uzlu, u Note map cesta poznámky a uzel -, takže se mezi načteními nemění). Vzdálené
-// větve jsou slabší a s širším, měkčím okrajem. ua = směr výstupu z počátku (null = přímo k cíli), ub = směr příchodu do cíle;
-// tA, tB = tloušťka počátku a konce v px před omezením. Vault volá funkci s hodnotami, které dřív počítal kresliVetev sám,
-// takže výstup pro vault je stejný (D4, otisk volání plátna v tests/validace-nm-2d.sh).
-export function kresliDendrit(c: CanvasRenderingContext2D, buf: BufferDendritu, ax: number, ay: number, uaVstup: number | null, bx: number, by: number, ub: number,
-	tA: number, tB: number, barva: string, alfa: number, jas: number, sul: string) {
+// Body a normály dendritu (bezierova křivka zvlněná po délce, viz kresliDendrit) do buf; vrací počet kusů, -1 = větev kratší
+// než 0,5 (nekreslí se). Sdílí 2D (kresliDendrit) a pásy Note map ve 3D (mozek3d.ts): tytéž parametry vlnění v obou pohledech.
+export function bodyDendritu(buf: BufferDendritu, ax: number, ay: number, uaVstup: number | null, bx: number, by: number, ub: number, sul: string) {
 	const delka = Math.hypot(bx - ax, by - ay);
-	if (delka < 0.5) return;
+	if (delka < 0.5) return -1;
 	const ua = uaVstup === null ? Math.atan2(by - ay, bx - ax) : uaVstup;
 	const c1x = ax + Math.cos(ua) * delka * 0.38, c1y = ay + Math.sin(ua) * delka * 0.38;
 	const c2x = bx - Math.cos(ub) * delka * 0.3, c2y = by - Math.sin(ub) * delka * 0.3;
@@ -47,6 +43,18 @@ export function kresliDendrit(c: CanvasRenderingContext2D, buf: BufferDendritu, 
 		const vlna = amplituda * Math.sin(t * Math.PI) * Math.sin(t * vln + faze);
 		bodX[s] = x - dy * vlna; bodY[s] = y + dx * vlna; normX[s] = -dy; normY[s] = dx;
 	}
+	return kusu;
+}
+// Větev jako dendrit: zúžený tah podél bezierovy křivky, která se po délce zvlní (amplituda roste s délkou, na koncích
+// mizí; tvar drží hash soli - u vaultu cesta uzlu, u Note map cesta poznámky a uzel -, takže se mezi načteními nemění). Vzdálené
+// větve jsou slabší a s širším, měkčím okrajem. ua = směr výstupu z počátku (null = přímo k cíli), ub = směr příchodu do cíle;
+// tA, tB = tloušťka počátku a konce v px před omezením. Vault volá funkci s hodnotami, které dřív počítal kresliVetev sám,
+// takže výstup pro vault je stejný (D4, otisk volání plátna v tests/validace-nm-2d.sh).
+export function kresliDendrit(c: CanvasRenderingContext2D, buf: BufferDendritu, ax: number, ay: number, uaVstup: number | null, bx: number, by: number, ub: number,
+	tA: number, tB: number, barva: string, alfa: number, jas: number, sul: string) {
+	const kusu = bodyDendritu(buf, ax, ay, uaVstup, bx, by, ub, sul);
+	if (kusu < 0) return;
+	const bodX = buf.x, bodY = buf.y, normX = buf.nx, normY = buf.ny;
 	const w1 = Math.min(28, Math.max(0.5, tB));
 	const w0 = Math.min(34, Math.max(w1, Math.min(tA * 0.85, w1 * 1.8)));
 	c.strokeStyle = barva;
@@ -90,7 +98,7 @@ export interface VstupNoteMap {
 	m: number;
 	/** měřítko pohledu vůči měřítku při otevření (1 = právě otevřená); sémantický zoom z = 0,42 × priblizeni */
 	priblizeni: number;
-	/** barvy hlavních větví po řadě (paleta mapy, Aurora = 0; hostitel ji prodlouží posunutým odstínem), dál se opakují */
+	/** barvy hlavních větví po řadě, dál se opakují: jen barvy zvolené palety mapy, první = barva palety, ze které vychází barva poznámky ve vaultu (hostitel) */
 	barvy: readonly string[];
 	sirka: number;
 	vyska: number;
@@ -141,6 +149,73 @@ function pismo(uzel: UzelPoznamky, hloubka: number) {
 function velikostPisma(p: string) { return parseFloat(p.split(' ')[1]); }
 
 /**
+ * Viditelné uzly Note map při zoomu z (1 = kreslí se): střed nese jen titul, uzel bez hloubky mimo střed (rodič mimo pořadí
+ * stromu) se nekreslí, věty až od prahu textu a jen pod viditelným rodičem. Sdílí 2D (kresliNoteMapu) i 3D (mozek3d.ts).
+ */
+export function viditelneUzlyNoteMap(strom: StromPoznamky, roz: RozlozeniNoteMap, z: number): Uint8Array {
+	const uzly = strom.uzly, n = uzly.length, viditelny = new Uint8Array(n);
+	for (let j = 0; j < n; j++) {
+		const vStredu = roz.hloubka[j] === 0;
+		viditelny[j] = vStredu ? (j === roz.titul ? 1 : 0) : uzelViditelny(uzly[j], z) && roz.rodicVetve[j] >= 0 && (roz.hloubka[roz.rodicVetve[j]] === 0 || viditelny[roz.rodicVetve[j]]) ? 1 : 0;
+	}
+	return viditelny;
+}
+/** Barva uzlu Note map: hlavní větev z palety (opakuje se), střed bílý. */
+export function barvaUzluNoteMap(roz: RozlozeniNoteMap, barvy: readonly string[], j: number) {
+	return roz.vetev[j] >= 0 ? barvy[roz.vetev[j] % barvy.length] : '#ffffff';
+}
+/**
+ * Popisky Note map na plátno c nad body bodX/bodY (px; uzel s NaN se přeskočí): střed, vybraný uzel, nadpisy od mělkých,
+ * pak ostatní v pořadí stromu, s kolizní mřížkou ve volné ploše. Nejvýš rozpocet popisků (2D bez stropu, 3D rozpočet podle
+ * přiblížení); co se nevejde nebo přesáhne rozpočet, počítá vynechano. Text jen přes fillText.
+ */
+export function kresliPopiskyNoteMap(c: CanvasRenderingContext2D, v: VstupNoteMap, z: number, viditelny: Uint8Array, rozpocet = Infinity) {
+	const { strom, roz, bodX, bodY, m } = v;
+	const uzly = strom.uzly, n = uzly.length;
+	const barvaUzlu = (j: number) => barvaUzluNoteMap(roz, v.barvy, j);
+	// popisky: střed, vybraný uzel, nadpisy od mělkých, pak ostatní v pořadí stromu. Text vybraného uzlu podléhá prahu jako ostatní
+	// (B5 k2, maketa D): pod prahem zůstane jen zvýraznění bodu (bílý kroužek výše) a text v panelu výběru
+	const poradi: number[] = [];
+	for (let j = 0; j < n; j++) if (viditelny[j] && popisekViditelny(uzly[j], z) && Number.isFinite(bodX[j]) && Number.isFinite(bodY[j])) poradi.push(j);
+	const priorita = (j: number) => (roz.hloubka[j] === 0 ? 0 : j === v.vybrany ? 1 : uzly[j].druh === 'nadpis' ? 2 + roz.hloubka[j] : 20);
+	poradi.sort((a, b) => priorita(a) - priorita(b) || a - b);
+	const zabrane: number[][] = [], popisky: ObdelnikPopisku[] = [];
+	const [px0, py0, px1, py1] = v.plochaPopisku ?? [0, 0, v.sirka, v.vyska];
+	const volno = (x0: number, y0: number, x1: number, y1: number) => x0 >= px0 && y0 >= py0 && x1 <= px1 && y1 <= py1
+		&& !zabrane.some((o) => x0 < o[2] && x1 > o[0] && y0 < o[3] && y1 > o[1]);
+	let vynechano = 0;
+	c.textBaseline = 'middle';
+	for (const j of poradi) {
+		if (popisky.length >= rozpocet) { vynechano++; continue; }
+		const uzel = uzly[j], hloubka = roz.hloubka[j], p = pismo(uzel, hloubka), velikost = velikostPisma(p);
+		const text = hloubka === 0 ? textTitulu(uzel) : textPopisku(uzel), w = v.sirkaTextu(c, text, p), h = velikost * 0.65;
+		const r = hloubka === 0 ? 0 : Math.min(7, Math.max(2, roz.tloustka[j] * m * 0.55)) + 6;
+		const vpravo = Math.cos(roz.smer[j]) >= 0;
+		const kandidati = hloubka === 0 ? [[bodX[j] - w / 2, bodY[j]]]
+			: [0, -1.25, 1.25, -2.5, 2.5].map((posun) => [vpravo ? bodX[j] + r : bodX[j] - r - w, bodY[j] + posun * velikost]);
+		let misto: number[] | null = null;
+		for (const [x, y] of kandidati) if (volno(x - 4, y - h - 2, x + w + 4, y + h + 2)) { misto = [x, y]; break; }
+		if (!misto) { vynechano++; continue; }
+		const [x, y] = misto;
+		zabrane.push([x - 4, y - h - 2, x + w + 4, y + h + 2]);
+		popisky.push({ id: j, x0: x, y0: y - velikost * 0.6, x1: x + w, y1: y + velikost * 0.6 });
+		c.font = p;
+		if (hloubka === 0) {
+			c.globalAlpha = 0.85; c.fillStyle = 'rgba(10,14,30,0.92)';
+			c.fillRect(x - 12, y - velikost * 0.9, w + 24, velikost * 1.8);
+			c.globalAlpha = 0.55; c.strokeStyle = svetlejsi(v.barvy[0], 0.85); c.lineWidth = 1.2;   // rámeček titulu: zesvětlená barva první větve (ne pevná Aurora)
+			c.strokeRect(x - 12, y - velikost * 0.9, w + 24, velikost * 1.8);
+		}
+		c.globalAlpha = 1;
+		c.lineWidth = 3; c.strokeStyle = 'rgba(4,6,16,0.9)';
+		c.strokeText(text, x, y);
+		c.fillStyle = hloubka === 0 ? '#ffffff' : uzel.druh === 'nadpis' && hloubka === 1 ? svetlejsi(barvaUzlu(j), 0.2) : svetlejsi(barvaUzlu(j), uzel.druh === 'veta' ? 0.55 : 0.75);
+		c.fillText(text, x, y);
+	}
+	return { popisky, vynechano };
+}
+
+/**
  * Nakreslí Note map do c (hostitel předtím ztlumí okolí): větve dendritem jako vault (aditivně), body uzlů, pak popisky
  * s kolizní mřížkou - co se nevejde celé do volné plochy (plochaPopisku, jinak plátno) nebo by překrylo jiný popisek, se vynechá
  * (počet ve vynechano).
@@ -149,13 +224,8 @@ export function kresliNoteMapu(c: CanvasRenderingContext2D, v: VstupNoteMap): Vy
 	const { strom, roz, bodX, bodY, m } = v;
 	const z = prahyZoomu().otevreni * v.priblizeni;
 	const uzly = strom.uzly, n = uzly.length;
-	const barvaUzlu = (j: number) => (roz.vetev[j] >= 0 ? v.barvy[roz.vetev[j] % v.barvy.length] : '#ffffff');
-	const viditelny = new Uint8Array(n);
-	// střed nese jen titul; uzel bez hloubky mimo střed (rodič mimo pořadí stromu) se nekreslí
-	for (let j = 0; j < n; j++) {
-		const vStredu = roz.hloubka[j] === 0;
-		viditelny[j] = vStredu ? (j === roz.titul ? 1 : 0) : uzelViditelny(uzly[j], z) && roz.rodicVetve[j] >= 0 && (roz.hloubka[roz.rodicVetve[j]] === 0 || viditelny[roz.rodicVetve[j]]) ? 1 : 0;
-	}
+	const barvaUzlu = (j: number) => barvaUzluNoteMap(roz, v.barvy, j);
+	const viditelny = viditelneUzlyNoteMap(strom, roz, z);
 	c.save();
 	c.lineCap = 'round'; c.lineJoin = 'round';
 	c.globalCompositeOperation = 'lighter';
@@ -180,44 +250,7 @@ export function kresliNoteMapu(c: CanvasRenderingContext2D, v: VstupNoteMap): Vy
 		}
 		body.push({ id: j, x: bodX[j], y: bodY[j], r: Math.max(r + 3.5, 6) });
 	}
-	// popisky: střed, vybraný uzel, nadpisy od mělkých, pak ostatní v pořadí stromu. Text vybraného uzlu podléhá prahu jako ostatní
-	// (B5 k2, maketa D): pod prahem zůstane jen zvýraznění bodu (bílý kroužek výše) a text v panelu výběru
-	const poradi: number[] = [];
-	for (let j = 0; j < n; j++) if (viditelny[j] && popisekViditelny(uzly[j], z)) poradi.push(j);
-	const priorita = (j: number) => (roz.hloubka[j] === 0 ? 0 : j === v.vybrany ? 1 : uzly[j].druh === 'nadpis' ? 2 + roz.hloubka[j] : 20);
-	poradi.sort((a, b) => priorita(a) - priorita(b) || a - b);
-	const zabrane: number[][] = [], popisky: ObdelnikPopisku[] = [];
-	const [px0, py0, px1, py1] = v.plochaPopisku ?? [0, 0, v.sirka, v.vyska];
-	const volno = (x0: number, y0: number, x1: number, y1: number) => x0 >= px0 && y0 >= py0 && x1 <= px1 && y1 <= py1
-		&& !zabrane.some((o) => x0 < o[2] && x1 > o[0] && y0 < o[3] && y1 > o[1]);
-	let vynechano = 0;
-	c.textBaseline = 'middle';
-	for (const j of poradi) {
-		const uzel = uzly[j], hloubka = roz.hloubka[j], p = pismo(uzel, hloubka), velikost = velikostPisma(p);
-		const text = hloubka === 0 ? textTitulu(uzel) : textPopisku(uzel), w = v.sirkaTextu(c, text, p), h = velikost * 0.65;
-		const r = hloubka === 0 ? 0 : Math.min(7, Math.max(2, roz.tloustka[j] * m * 0.55)) + 6;
-		const vpravo = Math.cos(roz.smer[j]) >= 0;
-		const kandidati = hloubka === 0 ? [[bodX[j] - w / 2, bodY[j]]]
-			: [0, -1.25, 1.25, -2.5, 2.5].map((posun) => [vpravo ? bodX[j] + r : bodX[j] - r - w, bodY[j] + posun * velikost]);
-		let misto: number[] | null = null;
-		for (const [x, y] of kandidati) if (volno(x - 4, y - h - 2, x + w + 4, y + h + 2)) { misto = [x, y]; break; }
-		if (!misto) { vynechano++; continue; }
-		const [x, y] = misto;
-		zabrane.push([x - 4, y - h - 2, x + w + 4, y + h + 2]);
-		popisky.push({ id: j, x0: x, y0: y - velikost * 0.6, x1: x + w, y1: y + velikost * 0.6 });
-		c.font = p;
-		if (hloubka === 0) {
-			c.globalAlpha = 0.85; c.fillStyle = 'rgba(10,14,30,0.92)';
-			c.fillRect(x - 12, y - velikost * 0.9, w + 24, velikost * 1.8);
-			c.globalAlpha = 1; c.strokeStyle = 'rgba(223,246,255,0.55)'; c.lineWidth = 1.2;
-			c.strokeRect(x - 12, y - velikost * 0.9, w + 24, velikost * 1.8);
-		}
-		c.globalAlpha = 1;
-		c.lineWidth = 3; c.strokeStyle = 'rgba(4,6,16,0.9)';
-		c.strokeText(text, x, y);
-		c.fillStyle = hloubka === 0 ? '#ffffff' : uzel.druh === 'nadpis' && hloubka === 1 ? svetlejsi(barvaUzlu(j), 0.2) : svetlejsi(barvaUzlu(j), uzel.druh === 'veta' ? 0.55 : 0.75);
-		c.fillText(text, x, y);
-	}
+	const { popisky, vynechano } = kresliPopiskyNoteMap(c, v, z, viditelny);
 	c.restore();
 	return { z, popisky, body, vynechano };
 }

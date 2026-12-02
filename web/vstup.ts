@@ -220,30 +220,96 @@ function konecCile(radek: string, od: number): number {
 	}
 	return -1;
 }
+/** Náhrada úseku zdroje [od, po): vykreslí se predpona a za ní beze změny zdrojové znaky [vOd, vPo) (popis obrázku, cíl vložení). */
+interface Nahrada { od: number; po: number; predpona: string; vOd: number; vPo: number }
+/** Zástupný symbol vložení ve vykresleném textu: [od, do) bez mezery za ním. */
+type SymbolVlozeni = [number, number];
 /**
- * Řádek pro levý panel: vložený obrázek nebo příloha jen jako zástupný symbol s názvem, nikdy adresa ani prvek obrázku (#9).
- * Obrázek Markdownu ve všech tvarech: ![popis](adresa), ![popis][odkaz], ![popis][] i ![popis] → 🖼 popis.
+ * Text po náhradách a mapa hranic: mapa[p] (p = 0..délka zdroje) je poloha ve vykresleném textu. Znaky popisu se mapují na tytéž
+ * znaky za symbolem, zbytek konstrukce před popisem na začátek náhrady (před symbol) a za popisem na její konec; mapa neklesá.
+ * skryte[p] (p = 0..délka zdroje - 1) = symbol náhrady, když znak p leží v její skryté části (adresa, titulek, závorky), jinak null.
  */
-export function zastupneVlozeni(radek: string): string {
-	const text = radek.replace(VLOZENI_WIKI, (_, cil: string) => `${ikonaPrilohy(cil) === 'obrazek' ? '🖼' : '📎'} ${cil.trim()}`);
-	let vysledek = '', i = 0;
+function sNahradami(zdroj: string, nahrady: Nahrada[]): { text: string; mapa: number[]; skryte: (SymbolVlozeni | null)[] } {
+	const mapa = new Array<number>(zdroj.length + 1), skryte = new Array<SymbolVlozeni | null>(zdroj.length).fill(null);
+	let text = '', i = 0;
+	for (const n of nahrady) {
+		for (let p = i; p < n.od; p++) mapa[p] = text.length + (p - i);
+		text += zdroj.slice(i, n.od);
+		const zacatek = text.length, symbol: SymbolVlozeni = [zacatek, zacatek + n.predpona.trimEnd().length];
+		text += n.predpona;
+		for (let p = n.od; p < n.vOd; p++) { mapa[p] = zacatek; skryte[p] = symbol; }
+		for (let p = n.vOd; p < n.vPo; p++) mapa[p] = text.length + (p - n.vOd);
+		text += zdroj.slice(n.vOd, n.vPo);
+		for (let p = n.vPo; p < n.po; p++) { mapa[p] = text.length; skryte[p] = symbol; }
+		i = n.po;
+	}
+	for (let p = i; p <= zdroj.length; p++) mapa[p] = text.length + (p - i);
+	return { text: text + zdroj.slice(i), mapa, skryte };
+}
+// ![[cíl|alias]] → 🖼/📎 cíl
+function vlozeniWiki(radek: string): Nahrada[] {
+	const nahrady: Nahrada[] = [];
+	for (const nalez of radek.matchAll(VLOZENI_WIKI)) {
+		const cil = nalez[1], od = nalez.index ?? 0, vOd = od + 3 + (cil.length - cil.trimStart().length);
+		nahrady.push({ od, po: od + nalez[0].length, predpona: `${ikonaPrilohy(cil) === 'obrazek' ? '🖼' : '📎'} `, vOd, vPo: vOd + cil.trim().length });
+	}
+	return nahrady;
+}
+// obrázek Markdownu ve všech tvarech: ![popis](adresa), ![popis][odkaz], ![popis][] i ![popis] → 🖼 popis
+function vlozeniObrazku(text: string): Nahrada[] {
+	const nahrady: Nahrada[] = [];
+	let i = 0;
 	for (let start = text.indexOf('![', i); start >= 0; start = text.indexOf('![', i)) {
 		const zaPopisem = konecPopisu(text, start + 1);
 		if (zaPopisem < 0) break;
 		let konec = zaPopisem;
 		if (text[zaPopisem + 1] === '(') konec = konecCile(text, zaPopisem + 1);
 		else if (text[zaPopisem + 1] === '[') { const k = text.indexOf(']', zaPopisem + 2); if (k >= 0) konec = k; }
-		if (konec < 0) { vysledek += text.slice(i, zaPopisem + 1); i = zaPopisem + 1; continue; }
-		const popis = text.slice(start + 2, zaPopisem).trim();
-		vysledek += text.slice(i, start) + (popis ? `🖼 ${popis}` : '🖼');
+		if (konec < 0) { i = zaPopisem + 1; continue; }
+		const surovy = text.slice(start + 2, zaPopisem), popis = surovy.trim(), vOd = start + 2 + (surovy.length - surovy.trimStart().length);
+		nahrady.push({ od: start, po: konec + 1, predpona: popis ? '🖼 ' : '🖼', vOd, vPo: vOd + popis.length });
 		i = konec + 1;
 	}
-	return vysledek + text.slice(i);
+	return nahrady;
+}
+/**
+ * Řádek pro levý panel s mapou zdrojových znaků na vykreslené (ladeni1b k3): vložený obrázek nebo příloha jen jako zástupný symbol
+ * s názvem, nikdy adresa ani prvek obrázku (#9); mapa[p] = poloha hranice p zdroje ve vykresleném textu (znakový rozsah věty);
+ * skryte[p] = zástupný symbol vložení, ve kterém zdrojový znak p leží ve skryté části (adresa, titulek obrázku), jinak null (k4).
+ */
+export function zastupneVlozeniSMapou(radek: string): { text: string; mapa: number[]; skryte: (SymbolVlozeni | null)[] } {
+	const wiki = sNahradami(radek, vlozeniWiki(radek)), obrazky = sNahradami(wiki.text, vlozeniObrazku(wiki.text));
+	const skryte = wiki.skryte.map((s, p): SymbolVlozeni | null => s ? [obrazky.mapa[s[0]], obrazky.mapa[s[1]]] : obrazky.skryte[wiki.mapa[p]] ?? null);
+	return { text: obrazky.text, mapa: wiki.mapa.map((p) => obrazky.mapa[p]), skryte };
+}
+/** SymbolVlozeni vložení, ve kterém leží první skrytý znak zdrojového rozsahu [od, po), nebo null. */
+function skrytySymbol(skryte: (SymbolVlozeni | null)[], od: number, po: number): SymbolVlozeni | null {
+	for (let p = od; p < po; p++) if (skryte[p]) return skryte[p];
+	return null;
+}
+/** Řádek pro levý panel: vložení zástupně (zastupneVlozeniSMapou bez mapy). */
+export function zastupneVlozeni(radek: string): string { return zastupneVlozeniSMapou(radek).text; }
+
+/**
+ * Úsek větve v řádcích souboru pro čárku panelu (ladeni1b): nadpis sahá až před další nadpis stejné nebo vyšší úrovně, jinak do
+ * konce dokumentu, takže do úseku patří i oddělovač, prázdné řádky a bloky, které strom nenese; ostatní uzly radekOd..radekDo
+ * (uzel s potomky). Vrací [od, do] včetně, nebo null u kořene.
+ */
+export function usekVetve(strom: StromPoznamky, uzel: UzelPoznamky, pocetRadku: number): [number, number] | null {
+	if (uzel.druh === 'koren') return null;
+	if (uzel.druh !== 'nadpis') return [uzel.radekOd, Math.max(uzel.radekDo, uzel.vlastniDo)];
+	let konec = Math.max(pocetRadku - 1, uzel.radekDo, uzel.vlastniDo);
+	for (const dalsi of strom.uzly) {
+		if (dalsi.druh === 'nadpis' && dalsi.radekOd > uzel.radekOd && dalsi.uroven <= uzel.uroven && dalsi.radekOd - 1 < konec) konec = dalsi.radekOd - 1;
+	}
+	return [uzel.radekOd, konec];
 }
 
 /**
  * Levý panel s textem otevřené poznámky jen ke čtení (B4): neprázdné řádky souboru obsahu, každý přes textContent, vložení
- * zástupně. Výběr uzlu v mapě zvýrazní jeho řádky (radekOd..vlastniDo); zavření Note map panel skryje a zahodí text.
+ * zástupně. Výběr uzlu v mapě zvýrazní jeho řádky (radekOd..vlastniDo), u věty jen její znakový rozsah (znakOd na radekOd až
+ * znakDo na radekDo, části řádku jako span přes textContent); svislá čárka vlevo ohraničí celý úsek větve (usekVetve, u věty jen
+ * výšku věty) a panel odroluje tak, aby první řádek uzlu byl nahoře (ladeni1); zavření Note map panel skryje a zahodí text.
  */
 export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu) {
 	const panel = dokument.createElement('aside'), nazev = dokument.createElement('h2'), poznamka = dokument.createElement('p'), telo = dokument.createElement('div');
@@ -252,13 +318,51 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu) {
 	poznamka.className = 'obal-text-pozn'; poznamka.textContent = texty.jenNadpisy;
 	telo.className = 'obal-text-telo';
 	panel.append(nazev, poznamka, telo);
-	let radky = new Map<number, HTMLElement>();
+	// čárka úseku větve: jeden prvek přes celou výšku úseku (řádky mají mezi sebou odstupy, stín řádků by se přerušil)
+	const carka = dokument.createElement('div');
+	carka.className = 'obal-text-carka'; carka.hidden = true; carka.setAttribute('aria-hidden', 'true');
+	let radky = new Map<number, HTMLElement>(), surove = new Map<number, string>(), rozdelene: number[] = [];
+	let usek: [HTMLElement, HTMLElement] | null = null, strom: StromPoznamky | null = null, pocetRadku = 0;
+	const umistiCarku = () => {
+		if (!usek) { carka.hidden = true; return; }
+		// poloha z obdélníků (span věty je řádkový prvek, offsetTop by u zalomení nesedl); rozdíl k tělu nezávisí na rolování
+		const zaklad = telo.getBoundingClientRect().top, od = usek[0].getBoundingClientRect(), po = usek[1].getBoundingClientRect();
+		carka.style.top = `${od.top - zaklad}px`;
+		carka.style.height = `${Math.max(0, po.bottom - od.top)}px`;
+		carka.hidden = false;
+	};
+	// šířka panelu se mění s oknem (zalomení řádků): čárku přepočítat
+	if (typeof ResizeObserver !== 'undefined') new ResizeObserver(umistiCarku).observe(telo);
+	// řádek zpět na celý text (po výběru věty)
+	const obnov = () => { for (const r of rozdelene) { const radek = radky.get(r); if (radek) radek.textContent = zastupneVlozeni(surove.get(r) ?? ''); } rozdelene = []; };
+	// část řádku r ve zdrojových sloupcích od..do jako span (zbytek řádku textové uzly): hranice se převedou mapou na vykreslený
+	// řádek, takže věta, která začíná nebo končí v popisu obrázku, zvýrazní jen svou část zástupného textu; když z věty ve
+	// vykresleném textu nic nezbyde (věta jen ve skryté části vložení - titulek obrázku, adresa), jen zástupný symbol toho vložení
+	// (k4); celý řádek jen tehdy, když rozsah nemá ani viditelný, ani skrytý znak
+	const castRadku = (r: number, od: number, po: number): HTMLElement | null => {
+		const radek = radky.get(r), text = surove.get(r);
+		if (!radek || text === undefined) return null;
+		const { text: vykresleny, mapa, skryte } = zastupneVlozeniSMapou(text), omez = (p: number) => Math.max(0, Math.min(p, text.length));
+		const z = mapa[omez(od)], k = mapa[omez(po)];
+		const casti = [vykresleny.slice(0, z), vykresleny.slice(z, k), vykresleny.slice(k)];
+		if (!casti[1].trim()) {
+			const symbol = skrytySymbol(skryte, omez(od), omez(po));
+			if (!symbol) { radek.classList.add('vybrany'); return radek; }
+			casti.splice(0, 3, vykresleny.slice(0, symbol[0]), vykresleny.slice(symbol[0], symbol[1]), vykresleny.slice(symbol[1]));
+		}
+		const span = dokument.createElement('span');
+		span.className = 'vybrana-cast'; span.textContent = casti[1];
+		radek.replaceChildren(dokument.createTextNode(casti[0]), span, dokument.createTextNode(casti[2]));
+		rozdelene.push(r);
+		return span;
+	};
 	return {
 		prvek: panel,
-		ukaz(strom: StromPoznamky, soubor: SouborObsahu | null): void {
-			nazev.textContent = strom.uzly[0]?.text ?? '';
-			poznamka.hidden = !strom.jenNadpisy;
-			radky = new Map();
+		ukaz(novyStrom: StromPoznamky, soubor: SouborObsahu | null): void {
+			nazev.textContent = novyStrom.uzly[0]?.text ?? '';
+			poznamka.hidden = !novyStrom.jenNadpisy;
+			strom = novyStrom; pocetRadku = soubor ? soubor.text.length : 0;
+			radky = new Map(); surove = new Map(); rozdelene = [];
 			let predchozi = -1;
 			(soubor ? soubor.text : []).forEach((text, r) => {
 				if (!text.trim()) return;
@@ -266,22 +370,42 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu) {
 				radek.className = /^ {0,3}#{1,6}\s/.test(text) ? 'radek nadpis' : 'radek';
 				if (predchozi >= 0 && r > predchozi + 1) radek.classList.add('odstup');
 				radek.textContent = zastupneVlozeni(text);
-				radky.set(r, radek);
+				radky.set(r, radek); surove.set(r, text);
 				predchozi = r;
 			});
-			telo.replaceChildren(...radky.values());
+			usek = null; carka.hidden = true;
+			telo.replaceChildren(...radky.values(), carka);
 			panel.hidden = false;
 		},
 		vyber(uzel: UzelPoznamky | null): void {
-			let prvni: HTMLElement | null = null;
-			for (const [r, radek] of radky) {
-				const vybrany = uzel !== null && uzel.druh !== 'koren' && r >= uzel.radekOd && r <= uzel.vlastniDo;
-				radek.classList.toggle('vybrany', vybrany);
-				if (vybrany && !prvni) prvni = radek;
+			obnov();
+			for (const radek of radky.values()) radek.classList.remove('vybrany');
+			const rozsah = uzel && strom ? usekVetve(strom, uzel, pocetRadku) : null;
+			usek = null;
+			if (!uzel || !rozsah) { umistiCarku(); return; }
+			let prvni: HTMLElement | null = null, posledni: HTMLElement | null = null;
+			if (uzel.druh === 'veta' && uzel.znakOd !== undefined && uzel.znakDo !== undefined) {
+				// věta: jen její znaky (dvě věty na jednom řádku se nepřekrývají), čárka jen přes výšku věty
+				for (let r = uzel.radekOd; r <= uzel.radekDo; r++) {
+					const text = surove.get(r);
+					if (text === undefined) continue;
+					const cast = castRadku(r, r === uzel.radekOd ? uzel.znakOd : 0, r === uzel.radekDo ? uzel.znakDo : text.length);
+					if (cast) { if (!prvni) prvni = cast; posledni = cast; }
+				}
+			} else {
+				for (const [r, radek] of radky) {
+					if (r >= uzel.radekOd && r <= uzel.vlastniDo) radek.classList.add('vybrany');
+					if (r >= rozsah[0] && r <= rozsah[1]) { if (!prvni) prvni = radek; posledni = radek; }
+				}
 			}
-			prvni?.scrollIntoView({ block: 'nearest' });
+			usek = prvni && posledni ? [prvni, posledni] : null;
+			umistiCarku();
+			if (!prvni) return;
+			// první řádek uzlu nahoru do viditelné oblasti (malé odsazení); na konci dokumentu panel dál nesroluje
+			const odsazeni = 8, horni = panel.getBoundingClientRect().top + panel.clientTop;
+			panel.scrollTop = Math.max(0, panel.scrollTop + prvni.getBoundingClientRect().top - horni - odsazeni);
 		},
-		skryj(): void { panel.hidden = true; telo.replaceChildren(); radky = new Map(); },
+		skryj(): void { panel.hidden = true; telo.replaceChildren(); radky = new Map(); surove = new Map(); rozdelene = []; usek = null; strom = null; carka.hidden = true; },
 	};
 }
 

@@ -46,7 +46,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #060913; col
 .obal-text .radek { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px 6px; border-radius: 6px; }
 .obal-text .radek.nadpis { font-weight: 600; color: #f2f6ff; }
 .obal-text .radek.odstup { margin-top: 0.6em; }
-.obal-text .radek.vybrany { background: rgba(77, 243, 255, 0.14); box-shadow: inset 2px 0 0 #4df3ff; }
+.obal-text-telo { position: relative; }
+.obal-text .radek.vybrany { background: rgba(77, 243, 255, 0.28); color: #ffffff; }
+.obal-text .vybrana-cast { background: rgba(77, 243, 255, 0.28); color: #ffffff; border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.obal-text-carka { position: absolute; left: 0; width: 3px; border-radius: 2px; background: #4df3ff; pointer-events: none; }
+.obal-text-carka[hidden] { display: none; }
 @media (max-width: 700px) { .obal-text { right: calc(env(safe-area-inset-right) + 12px); width: auto; bottom: auto; max-height: min(36vh, var(--obal-text-max, 36vh)); min-height: min(80px, var(--obal-text-max, 80px)); } }
 </style>
 <script defer src="__ZAKLAD__mozek.js"></script>
