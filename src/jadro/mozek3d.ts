@@ -1454,7 +1454,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		const P = poziceUzlu(p.uzel);
 		p.pocatek = poziceUzlu(p.uzel);   // posuvný počátek: bod poznámky
 		const ox = (P[0] - p.pocatek[0]) / p.s, oy = (P[1] - p.pocatek[1]) / p.s, oz = (P[2] - p.pocatek[2]) / p.s;
-		const barvy = p.barvy(), barvyUzlu = Array.from({ length: n }, (_, u) => j.hexNaRgb(barvaUzluNoteMap(roz, barvy, u)).map((v: number) => v / 255));
+		const barvy = p.barvy(), barvyUzlu = Array.from({ length: n }, (_, u) => j.hexNaRgb(barvaUzluNoteMap(strom, barvy, u)).map((v: number) => v / 255));
 		const poz: number[] = [], tecna: number[] = [], strana: number[] = [], sirkaV: number[] = [], barva: number[] = [], uzel: number[] = [];
 		for (let u = 0; u < n; u++) {
 			const r = roz.rodicVetve[u];

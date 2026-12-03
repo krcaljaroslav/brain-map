@@ -1,5 +1,6 @@
 import { diagnostikaVzniku } from './src/jadro/historie.ts';
 import { getAllTags, apiVersion, Notice, Platform, Plugin, TFile, normalizePath } from 'obsidian';
+import { hlavniUroven } from './src/jadro/poznamka/rust.ts';
 import { postavMapu, type DataMapy } from './src/adapter.ts';
 import { sestavDiagnostiku, ZaznamGeometrie, type ExportGeometrie } from './src/diagnostika.ts';
 import { MozekPohled, TYP_POHLEDU } from './src/pohled.ts';
@@ -69,7 +70,7 @@ export default class MozekMapaPlugin extends Plugin {
 
   /** Data mapy z vaultu; vyloučené složky z nastavení odfiltruje adaptér před sestavením stromu. */
   postavData(): DataMapy {
-    return postavMapu(this.app.vault, this.app.metadataCache.resolvedLinks, this.nastaveni.vylouceneSlozky, true, (soubor) => {
+    const data = postavMapu(this.app.vault, this.app.metadataCache.resolvedLinks, this.nastaveni.vylouceneSlozky, true, (soubor) => {
       const skutecnySoubor = this.app.vault.getAbstractFileByPath(soubor.path);
       const cache = skutecnySoubor instanceof TFile ? this.app.metadataCache.getFileCache(skutecnySoubor) : null;
       return cache ? getAllTags(cache) : null;
@@ -77,6 +78,15 @@ export default class MozekMapaPlugin extends Plugin {
       const skutecnySoubor = this.app.vault.getAbstractFileByPath(soubor.path);
       return skutecnySoubor instanceof TFile ? this.app.metadataCache.getFileCache(skutecnySoubor)?.frontmatter ?? null : null;
     });
+    data.bezDetailu = [];
+    data.kostra = data.nodes.map(([, , typ, , cesta]) => {
+      if (typ !== 1) return null;
+      const soubor = this.app.vault.getAbstractFileByPath(cesta);
+      const nadpisy = soubor instanceof TFile ? this.app.metadataCache.getFileCache(soubor)?.headings ?? [] : [];
+      const hlavni = hlavniUroven(nadpisy);
+      return nadpisy.filter(n => n.level === hlavni).length;
+    });
+    return data;
   }
 
   /**

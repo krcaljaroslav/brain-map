@@ -16,7 +16,7 @@ export interface RozlozeniNoteMap {
 	tloustka: Float64Array;
 	/** 0 = střed (kořen a titulní nadpis), 1 = hlavní větev, … */
 	hloubka: Int32Array;
-	/** pořadí hlavní větve, do které uzel patří (barva z palety); střed -1 */
+	/** pořadí geometrické výseče kolem středu; střed -1 */
 	vetev: Int32Array;
 	/** uzel, ze kterého se ke uzlu kreslí větev; -1 = bez větve (střed) */
 	rodicVetve: Int32Array;

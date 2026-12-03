@@ -152,6 +152,22 @@ export class MozekPohled extends ItemView {
     if (!vazby) return;
     const stareIndexy = new Map(this.data.nodes.map((uzel, index) => [uzel[4], index]));
     const tags = nova.tags?.map(tag => ({ ...tag, notes: tag.notes.map(index => stareIndexy.get(nova.nodes[index][4])).filter((index): index is number => index !== undefined) })).filter(tag => tag.notes.length);
+    if (nova.kostra) {
+      const kostra = this.data.kostra?.slice() ?? this.data.nodes.map(() => null);
+      let zmenaKostry = false;
+      nova.nodes.forEach((uzel, i) => {
+        const index = stareIndexy.get(uzel[4]);
+        if (index !== undefined && kostra[index] !== nova.kostra![i]) {
+          kostra[index] = nova.kostra![i];
+          zmenaKostry = true;
+        }
+      });
+      if (zmenaKostry) {
+        this.data = { ...this.data, kostra, links: vazby, tags };
+        this.mapa.nastavData(this.data);
+        return;
+      }
+    }
     const zmenaTagu = JSON.stringify(tags ?? []) !== JSON.stringify(this.data.tags ?? []);
     if (zmenaTagu) this.mapa.nastavTagy(tags ?? []);
     if (!zmenaTagu && JSON.stringify(vazby) === JSON.stringify(this.data.links)) return;

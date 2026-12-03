@@ -28,6 +28,8 @@ export interface DataMapy {
   vault: string;
   fields: ['parent', 'name', 'type', 'weight', 'path'];
   nodes: Uzel[];
+  kostra?: (number | null)[];
+  bezDetailu?: number[];
   links: Vazba[];
   tags?: TagMapy[];
   stats: { nodes: number; folders: number; files: number; other?: number; links: number };

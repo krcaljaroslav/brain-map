@@ -56,13 +56,8 @@ export function postavDom(dokument: Document, kontejner: HTMLElement, t: TextyMa
 			el('div', { class: 'radek' }, [tlacitko('rozbalit-vse', t.rozbalitVse), tlacitko('sbalit-vse', t.sbalitVse)]),
 			...(muzeObnovit ? [tlacitko('obnovit', t.obnovit, { title: t.obnovitTitulek })] : []),
 			el('label', { class: 'pole' }, [t.paleta, el('select', { klic: 'paleta' }, t.palety.map((nazev, index) => el('option', { value: String(index), text: nazev })))]),
-			// Note map (B5): vstup A/B a práh přiblížení; jádro obě pole na telefonu odebere (volba B jen PC a tablet, drill #18)
-			...(noteMap ? [
-				el('label', { klic: 'notemap-vstup-pole', class: 'pole jen-2d' }, [noteMap.vstup, el('select', { klic: 'notemap-vstup', class: 'notemap-vstup' }, [
-					el('option', { value: 'tlacitko', text: noteMap.vstupTlacitkem }), el('option', { value: 'zoom', text: noteMap.vstupPriblizenim })])]),
-				el('label', { klic: 'notemap-prah-pole', class: 'pole jen-2d' }, [noteMap.prahVstupu, el('select', { klic: 'notemap-prah', class: 'notemap-prah' }, []),
-					el('span', { class: 'napoveda', text: noteMap.prahNapoveda })]),
-			] : []),
+			...(noteMap ? [el('label', { class: 'pole jen-2d' }, [noteMap.vyhonkyOd,
+				el('input', { klic: 'vyhonky-od', type: 'number', min: '1', step: 'any' })])] : []),
 			el('p', { class: 'napoveda jen-2d', text: t.napoveda2d }),
 			el('p', { class: 'napoveda jen-3d', text: t.napoveda3d }),
 			el('span', { klic: 'meridlo', class: 'meridlo', title: t.meridloTitulek }),
@@ -70,7 +65,10 @@ export function postavDom(dokument: Document, kontejner: HTMLElement, t: TextyMa
 		...(historie ? [el('output', { klic: 'historie-stitek', class: 'historie-stitek', hidden: true })] : []),
 		el('p', { klic: 'stav', class: 'stav', role: 'status', text: t.nacitam }),
 		el('section', { klic: 'panel', class: 'panel', hidden: true, 'aria-live': 'polite' }, [
-			el('div', { class: 'panel-hlava' }, [el('h2', { klic: 'panel-nazev' }), tlacitko('panel-zavrit', '×', { class: 'tlacitko tlacitko-ikona', 'aria-label': t.zrusitVyber })]),
+			// ladeni2: přepínač sbalení karty jen s otevřenou Note map (jádro ho ukáže); bez třídy tlacitko-ikona, × zůstává první ikonou
+			el('div', { class: 'panel-hlava' }, [el('h2', { klic: 'panel-nazev' }),
+				...(noteMap ? [tlacitko('panel-karta', '▾', { class: 'tlacitko panel-karta', 'aria-expanded': 'true', 'aria-label': noteMap.sbalitKartu, title: noteMap.sbalitKartu, hidden: true })] : []),
+				tlacitko('panel-zavrit', '×', { class: 'tlacitko tlacitko-ikona', 'aria-label': t.zrusitVyber })]),
 			el('p', { klic: 'panel-cesta', class: 'panel-cesta' }),
 			...(noteMap ? [el('p', { klic: 'panel-uzel', class: 'panel-cesta panel-uzel', hidden: true })] : []),
 			el('p', { klic: 'panel-cisla', class: 'panel-cisla' }),

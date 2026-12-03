@@ -98,7 +98,7 @@ export interface VstupNoteMap {
 	m: number;
 	/** měřítko pohledu vůči měřítku při otevření (1 = právě otevřená); sémantický zoom z = 0,42 × priblizeni */
 	priblizeni: number;
-	/** barvy hlavních větví po řadě, dál se opakují: jen barvy zvolené palety mapy, první = barva palety, ze které vychází barva poznámky ve vaultu (hostitel) */
+	/** odstíny hlavních větví 0-15; základ pro předsíň, souhrn a další větve */
 	barvy: readonly string[];
 	sirka: number;
 	vyska: number;
@@ -160,9 +160,9 @@ export function viditelneUzlyNoteMap(strom: StromPoznamky, roz: RozlozeniNoteMap
 	}
 	return viditelny;
 }
-/** Barva uzlu Note map: hlavní větev z palety (opakuje se), střed bílý. */
-export function barvaUzluNoteMap(roz: RozlozeniNoteMap, barvy: readonly string[], j: number) {
-	return roz.vetev[j] >= 0 ? barvy[roz.vetev[j] % barvy.length] : '#ffffff';
+/** Barva uzlu Note map: odstín hlavní větve, předsíň a souhrn v základu. */
+export function barvaUzluNoteMap(strom: StromPoznamky, barvy: readonly string[], j: number) {
+	return barvy[strom.uzly[j].vetev] ?? barvy[0];
 }
 /**
  * Popisky Note map na plátno c nad body bodX/bodY (px; uzel s NaN se přeskočí): střed, vybraný uzel, nadpisy od mělkých,
@@ -172,7 +172,7 @@ export function barvaUzluNoteMap(roz: RozlozeniNoteMap, barvy: readonly string[]
 export function kresliPopiskyNoteMap(c: CanvasRenderingContext2D, v: VstupNoteMap, z: number, viditelny: Uint8Array, rozpocet = Infinity) {
 	const { strom, roz, bodX, bodY, m } = v;
 	const uzly = strom.uzly, n = uzly.length;
-	const barvaUzlu = (j: number) => barvaUzluNoteMap(roz, v.barvy, j);
+	const barvaUzlu = (j: number) => barvaUzluNoteMap(strom, v.barvy, j);
 	// popisky: střed, vybraný uzel, nadpisy od mělkých, pak ostatní v pořadí stromu. Text vybraného uzlu podléhá prahu jako ostatní
 	// (B5 k2, maketa D): pod prahem zůstane jen zvýraznění bodu (bílý kroužek výše) a text v panelu výběru
 	const poradi: number[] = [];
@@ -224,7 +224,7 @@ export function kresliNoteMapu(c: CanvasRenderingContext2D, v: VstupNoteMap): Vy
 	const { strom, roz, bodX, bodY, m } = v;
 	const z = prahyZoomu().otevreni * v.priblizeni;
 	const uzly = strom.uzly, n = uzly.length;
-	const barvaUzlu = (j: number) => barvaUzluNoteMap(roz, v.barvy, j);
+	const barvaUzlu = (j: number) => barvaUzluNoteMap(strom, v.barvy, j);
 	const viditelny = viditelneUzlyNoteMap(strom, roz, z);
 	c.save();
 	c.lineCap = 'round'; c.lineJoin = 'round';

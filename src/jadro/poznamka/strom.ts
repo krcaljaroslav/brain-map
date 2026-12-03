@@ -1,3 +1,4 @@
+import { hlavniUroven } from './rust.ts';
 // Strom poznámky pro Note map (revize 0.3.0, B1): čistá funkce nad textem souboru a pozicemi ve tvaru podmnožiny
 // CachedMetadata Obsidianu. Jediná funkce stromu pro plugin (pozice z metadataCache) i web (pozice z generátoru).
 // Řádky a sloupce jsou 0-based jako Loc Obsidianu. Modul neimportuje obsidian a nedrží stav na úrovni modulu.
@@ -28,8 +29,8 @@ export interface UzelPoznamky {
 	/** jen věta: sloupec začátku na radekOd a sloupec za koncem na radekDo */
 	znakOd?: number;
 	znakDo?: number;
-	/** pořadí větve H2, do které uzel patří, mimo H2 -1 */
-	vetevH2: number;
+	/** pořadí hlavní větve, před prvním hlavním nadpisem -1 */
+	vetev: number;
 	ikona?: string;
 	/** jen plugin, strom ho neplní */
 	obrazek?: string;
@@ -46,7 +47,7 @@ export interface VolbyStromu { cesta: string; jenNadpisy?: boolean; stropUzlu?: 
 interface Zdroj { text: string; zacatky: number[] }
 interface Rozpracovany {
 	druh: DruhUzlu; uroven: number; text: string; posun: number; radekOd: number; radekDo: number;
-	znakOd?: number; znakDo?: number; vetevH2: number; ikona?: string; deti: Rozpracovany[];
+	znakOd?: number; znakDo?: number; vetev: number; ikona?: string; deti: Rozpracovany[];
 }
 type Zaznam =
 	| { radek: number; nadpis: NadpisMD }
@@ -58,7 +59,7 @@ type Zaznam =
 interface Pokracovani { radek: number; vlastnik: number; radekDo: number }
 interface Stavba {
 	zdroj: Zdroj; koren: Rozpracovany; nadpisy: Rozpracovany[]; odrazkaNaRadku: Map<number, Rozpracovany>;
-	vlastnikRadku: Map<number, Rozpracovany>; pocetH2: number; uzlu: number; vet: number;
+	vlastnikRadku: Map<number, Rozpracovany>; pocetHlavnich: number; hlavniUroven: number; uzlu: number; vet: number;
 }
 
 export function sestavStrom(text: string, pozice: PoziceMD, volby: VolbyStromu): StromPoznamky {
@@ -67,10 +68,12 @@ export function sestavStrom(text: string, pozice: PoziceMD, volby: VolbyStromu):
 	const jenNadpisy = volby.jenNadpisy === true;
 	const zdroj = rozdelNaRadky(text);
 	const koren = novyUzel('koren', 0, nazevPoznamky(volby.cesta), 0, 0, zdroj.zacatky.length - 1, -1);
-	const stavba: Stavba = { zdroj, koren, nadpisy: [], odrazkaNaRadku: new Map(), vlastnikRadku: new Map(), pocetH2: 0, uzlu: 1, vet: 0 };
+	const zaznamy = seradZaznamy(zdroj, pozice, jenNadpisy);
+	const hlavni = hlavniUroven(zaznamy.flatMap(z => 'nadpis' in z ? [z.nadpis] : []));
+	const stavba: Stavba = { zdroj, koren, nadpisy: [], odrazkaNaRadku: new Map(), vlastnikRadku: new Map(), pocetHlavnich: 0, hlavniUroven: hlavni, uzlu: 1, vet: 0 };
 	const sekceNadpisu = new Map<number, number>();   // setext nadpis má dva řádky, konec nese sekce heading
 	for (const sekce of pozice.sections) if (sekce.type === 'heading') sekceNadpisu.set(sekce.line, sekce.endLine);
-	for (const zaznam of seradZaznamy(zdroj, pozice, jenNadpisy)) {
+	for (const zaznam of zaznamy) {
 		if ('nadpis' in zaznam) vlozNadpis(stavba, zaznam.nadpis, sekceNadpisu.get(zaznam.radek) ?? zaznam.radek);
 		else if ('odrazka' in zaznam) vlozOdrazku(stavba, zaznam.odrazka, zaznam.radekDo);
 		else if ('sekce' in zaznam) vlozSekci(stavba, zaznam.sekce, zaznam.druh);
@@ -194,8 +197,8 @@ function pokracovaniOdrazek(zdroj: Zdroj, pozice: PoziceMD, odrazky: OdrazkaMD[]
 }
 
 // --- stavba ---
-function novyUzel(druh: DruhUzlu, uroven: number, text: string, posun: number, radekOd: number, radekDo: number, vetevH2: number): Rozpracovany {
-	return { druh, uroven, text, posun, radekOd, radekDo, vetevH2, deti: [] };
+function novyUzel(druh: DruhUzlu, uroven: number, text: string, posun: number, radekOd: number, radekDo: number, vetev: number): Rozpracovany {
+	return { druh, uroven, text, posun, radekOd, radekDo, vetev, deti: [] };
 }
 
 function pripoj(stavba: Stavba, rodic: Rozpracovany, uzel: Rozpracovany) {
@@ -213,7 +216,7 @@ function vlozNadpis(stavba: Stavba, nadpis: NadpisMD, konecSekce: number) {
 	// přeskočená úroveň se nedoplňuje: rodič je nejbližší předchozí nadpis nižší úrovně
 	while (nadpisy.length && nadpisy[nadpisy.length - 1].uroven >= nadpis.level) nadpisy.pop();
 	const rodic = podNadpisem(stavba);
-	const uzel = novyUzel('nadpis', nadpis.level, nadpis.heading, 0, nadpis.line, Math.max(nadpis.line, konecSekce), nadpis.level === 2 ? stavba.pocetH2++ : rodic.vetevH2);
+	const uzel = novyUzel('nadpis', nadpis.level, nadpis.heading, 0, nadpis.line, Math.max(nadpis.line, konecSekce), nadpis.level === stavba.hlavniUroven ? stavba.pocetHlavnich++ : rodic.vetev);
 	const ikona = piktogram(nadpis.heading);
 	if (ikona) uzel.ikona = ikona;
 	pripoj(stavba, rodic, uzel);
@@ -235,7 +238,7 @@ function vlozOdrazku(stavba: Stavba, odrazka: OdrazkaMD, radekDo: number) {
 	const rodic = nad ?? podNadpisem(stavba);
 	const znacka = delkaZnacky(radekTextu(stavba.zdroj, odrazka.line), odrazka.task !== undefined);
 	const { text, posun } = usek(stavba.zdroj, odrazka.line, radekDo, znacka);
-	const uzel = novyUzel('odrazka', nad ? nad.uroven + 1 : 1, text, posun, odrazka.line, radekDo, rodic.vetevH2);
+	const uzel = novyUzel('odrazka', nad ? nad.uroven + 1 : 1, text, posun, odrazka.line, radekDo, rodic.vetev);
 	if (odrazka.task !== undefined) uzel.ikona = odrazka.task === ' ' ? 'ukol' : 'ukol-hotovo';
 	pripoj(stavba, rodic, uzel);
 	if (!stavba.odrazkaNaRadku.has(odrazka.line)) stavba.odrazkaNaRadku.set(odrazka.line, uzel);
@@ -245,7 +248,7 @@ function vlozOdrazku(stavba: Stavba, odrazka: OdrazkaMD, radekDo: number) {
 function vlozSekci(stavba: Stavba, sekce: SekceMD, druh: 'odstavec' | 'blok') {
 	const rodic = podNadpisem(stavba);
 	const { text, posun } = usek(stavba.zdroj, sekce.line, sekce.endLine, 0);
-	const uzel = novyUzel(druh, 0, text, posun, sekce.line, sekce.endLine, rodic.vetevH2);
+	const uzel = novyUzel(druh, 0, text, posun, sekce.line, sekce.endLine, rodic.vetev);
 	if (druh === 'blok') uzel.ikona = ikonaBloku(sekce.type);
 	pripoj(stavba, rodic, uzel);
 	if (druh === 'odstavec') pridejVety(stavba, uzel);
@@ -254,14 +257,14 @@ function vlozSekci(stavba: Stavba, sekce: SekceMD, druh: 'odstavec' | 'blok') {
 function vlozPokracovani(stavba: Stavba, pokracovani: Pokracovani) {
 	const rodic = stavba.odrazkaNaRadku.get(pokracovani.vlastnik) ?? podNadpisem(stavba);
 	const { text, posun } = usek(stavba.zdroj, pokracovani.radek, pokracovani.radekDo, 0);
-	const uzel = novyUzel('odstavec', 0, text, posun, pokracovani.radek, pokracovani.radekDo, rodic.vetevH2);
+	const uzel = novyUzel('odstavec', 0, text, posun, pokracovani.radek, pokracovani.radekDo, rodic.vetev);
 	pripoj(stavba, rodic, uzel);
 	pridejVety(stavba, uzel);
 }
 
 function vlozPrilohu(stavba: Stavba, vlozeni: VlozeniMD) {
 	const rodic = stavba.vlastnikRadku.get(vlozeni.line) ?? podNadpisem(stavba);
-	const uzel = novyUzel('priloha', 0, vlozeni.link, 0, vlozeni.line, vlozeni.line, rodic.vetevH2);
+	const uzel = novyUzel('priloha', 0, vlozeni.link, 0, vlozeni.line, vlozeni.line, rodic.vetev);
 	uzel.ikona = ikonaPrilohy(vlozeni.link);
 	pripoj(stavba, rodic, uzel);
 }
@@ -271,7 +274,7 @@ function pridejVety(stavba: Stavba, uzel: Rozpracovany) {
 	if (hranice.length < 2) return;   // jediná věta by jen zdvojila text rodiče
 	for (const [od, dop] of hranice) {
 		const zacatek = poloha(stavba.zdroj, uzel.posun + od), konec = poloha(stavba.zdroj, uzel.posun + dop);
-		const veta = novyUzel('veta', 0, uzel.text.slice(od, dop), uzel.posun + od, zacatek.radek, konec.radek, uzel.vetevH2);
+		const veta = novyUzel('veta', 0, uzel.text.slice(od, dop), uzel.posun + od, zacatek.radek, konec.radek, uzel.vetev);
 		veta.znakOd = zacatek.znak;
 		veta.znakDo = konec.znak;
 		uzel.deti.push(veta);
@@ -286,7 +289,7 @@ function zplosti(koren: Rozpracovany, bezVet: boolean, maxZnaku: number): UzelPo
 		const { uzel, rodic } = dalsi;
 		if (bezVet && uzel.druh === 'veta') continue;
 		const id = uzly.length;
-		const hotovy: UzelPoznamky = { id, rodic, druh: uzel.druh, uroven: uzel.uroven, text: zkrat(uzel.text, maxZnaku), radekOd: uzel.radekOd, radekDo: uzel.radekDo, vlastniDo: uzel.radekDo, vetevH2: uzel.vetevH2 };
+		const hotovy: UzelPoznamky = { id, rodic, druh: uzel.druh, uroven: uzel.uroven, text: zkrat(uzel.text, maxZnaku), radekOd: uzel.radekOd, radekDo: uzel.radekDo, vlastniDo: uzel.radekDo, vetev: uzel.vetev };
 		if (uzel.znakOd !== undefined && uzel.znakDo !== undefined) { hotovy.znakOd = uzel.znakOd; hotovy.znakDo = uzel.znakDo; }
 		if (uzel.ikona) hotovy.ikona = uzel.ikona;
 		uzly.push(hotovy);

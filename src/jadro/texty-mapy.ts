@@ -214,12 +214,10 @@ export interface TextyNoteMap {
 	/** B5: přepínače úrovní sémantického zoomu (nadpisy, odrážky, věty) a jejich skupina */
 	urovne: readonly [string, string, string];
 	urovneSkupina: string;
-	/** B5: nastavení vstupu do Note map (A tlačítko, B přiblížení) a prahu přiblížení */
-	vstup: string;
-	vstupTlacitkem: string;
-	vstupPriblizenim: string;
-	prahVstupu: string;
-	prahNapoveda: string;
+	vyhonkyOd: string;
+	/** ladeni2: přepínač karty poznámky s otevřenou Note map (sbalení do jednoho řádku a zpět) */
+	sbalitKartu: string;
+	rozbalitKartu: string;
 }
 export function vychoziTextyNoteMap(jazyk = 'en'): TextyNoteMap {
  return {
@@ -230,11 +228,9 @@ export function vychoziTextyNoteMap(jazyk = 'en'): TextyNoteMap {
   zpetDoVaultu: 'Back to vault',
   urovne: ['Headings', 'Bullets', 'Sentences'],
   urovneSkupina: 'Note map detail',
-  vstup: 'Open note map',
-  vstupTlacitkem: 'With the Note map button',
-  vstupPriblizenim: 'By zooming in on a note',
-  prahVstupu: 'Zoom-in threshold',
-  prahNapoveda: 'Share of the screen the note map would cover when it opens by zooming in.',
+  vyhonkyOd: 'Shoots from',
+  sbalitKartu: 'Collapse card',
+  rozbalitKartu: 'Expand card',
  };
 }
 export function ceskeTextyNoteMap(): TextyNoteMap {
@@ -247,10 +243,8 @@ export function ceskeTextyNoteMap(): TextyNoteMap {
   zpetDoVaultu: 'Zpět do vaultu',
   urovne: ['Nadpisy', 'Odrážky', 'Věty'],
   urovneSkupina: 'Podrobnost Note map',
-  vstup: 'Otevření Note map',
-  vstupTlacitkem: 'Tlačítkem Note map',
-  vstupPriblizenim: 'Přiblížením poznámky',
-  prahVstupu: 'Práh přiblížení',
-  prahNapoveda: 'Podíl obrazovky, který Note map zabere, když se otevře přiblížením.',
+  vyhonkyOd: 'Výhonky od',
+  sbalitKartu: 'Sbalit kartu',
+  rozbalitKartu: 'Rozbalit kartu',
  };
 }
