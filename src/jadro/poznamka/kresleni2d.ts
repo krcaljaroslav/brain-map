@@ -53,7 +53,7 @@ export function bodyDendritu(buf: BufferDendritu, ax: number, ay: number, uaVstu
 export function kresliDendrit(c: CanvasRenderingContext2D, buf: BufferDendritu, ax: number, ay: number, uaVstup: number | null, bx: number, by: number, ub: number,
 	tA: number, tB: number, barva: string, alfa: number, jas: number, sul: string) {
 	const kusu = bodyDendritu(buf, ax, ay, uaVstup, bx, by, ub, sul);
-	if (kusu < 0) return;
+	if (kusu < 0) return 0;
 	const bodX = buf.x, bodY = buf.y, normX = buf.nx, normY = buf.ny;
 	const w1 = Math.min(28, Math.max(0.5, tB));
 	const w0 = Math.min(34, Math.max(w1, Math.min(tA * 0.85, w1 * 1.8)));
@@ -63,7 +63,7 @@ export function kresliDendrit(c: CanvasRenderingContext2D, buf: BufferDendritu, 
 		c.globalAlpha = alfa * 0.55 * jas;
 		c.lineWidth = w1;
 		polylinie(); c.stroke();
-		return;
+		return kusu;
 	}
 	// zúžený tah jako výplň mezi dvěma odsazenými křivkami (úseky s kulatými konci dělaly v aditivním režimu korálky)
 	c.fillStyle = barva;
@@ -76,6 +76,7 @@ export function kresliDendrit(c: CanvasRenderingContext2D, buf: BufferDendritu, 
 	c.globalAlpha = alfa * 0.14 * (1 + (1 - jas) * 1.5);
 	c.lineWidth = w0 * 2.6 * (1 + (1 - jas) * 0.8);
 	polylinie(); c.stroke();
+	return kusu;
 }
 
 // --- Note map ---
@@ -117,7 +118,7 @@ function zkrat(text: string, max: number) {
 	return jednoradkovy.slice(0, max - 1).replace(/\s+\S*$/, '') + '…';
 }
 // piktogram typu u příloh a úkolů (drill #21); emoji na začátku nadpisu je už součástí textu
-function textPopisku(uzel: UzelPoznamky) {
+export function textPopisku(uzel: UzelPoznamky) {
 	const predpona = uzel.druh === 'priloha' ? (uzel.ikona === 'obrazek' ? '🖼 ' : '📎 ') : uzel.ikona === 'ukol' ? '☐ ' : uzel.ikona === 'ukol-hotovo' ? '☑ ' : '';
 	return predpona + zkrat(uzel.text, uzel.druh === 'nadpis' || uzel.druh === 'koren' ? 42 : 48);
 }

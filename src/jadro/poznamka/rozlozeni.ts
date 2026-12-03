@@ -121,3 +121,44 @@ export function rozlozNoteMap(strom: StromPoznamky): RozlozeniNoteMap {
 		obal: [x0 - REZERVA_POPISKU, y0 - REZERVA_POPISKU * 0.5, x1 + REZERVA_POPISKU, y1 + REZERVA_POPISKU * 0.5],
 	};
 }
+
+// Lokální souřadnice pokračování za koncem kmene. H1 je průhledný.
+// Každá skupina sourozenců si dělí výseč svého rodiče podle počtu listů.
+export function rozlozRust(strom: StromPoznamky, uhly: readonly number[]) {
+	const uzly = strom.uzly, n = uzly.length;
+	const rodice = new Int32Array(n).fill(-1), vahy = new Float64Array(n);
+	const skupiny = new Map<number, number[]>();
+	for (let j = 1; j < n; j++) {
+		const u = uzly[j];
+		if (u.druh === 'nadpis' && u.uroven === 1) continue;
+		let rodic = u.rodic;
+		while (rodic > 0 && uzly[rodic].druh === 'nadpis' && uzly[rodic].uroven === 1) rodic = uzly[rodic].rodic;
+		const slot = Math.min(uhly.length - 1, Math.max(0, u.vetev));
+		const skupina = rodic > 0 && uzly[rodic].vetev === u.vetev ? rodic : -1 - slot;
+		rodice[j] = skupina;
+		const deti = skupiny.get(skupina);
+		if (deti) deti.push(j); else skupiny.set(skupina, [j]);
+	}
+	for (let j = n - 1; j > 0; j--) {
+		vahy[j] ||= 1;
+		if (rodice[j] > 0) vahy[rodice[j]] += vahy[j];
+	}
+	const x = new Float64Array(n), y = new Float64Array(n), uhel = new Float64Array(n);
+	const sirky = new Float64Array(n), hloubka = new Uint16Array(n);
+	for (const [rodic, deti] of skupiny) {
+		const zaklad = rodic < 0 ? uhly[-1 - rodic] : uhel[rodic];
+		const sirka = rodic < 0 ? 0.8 * 2 * Math.PI / uhly.length : Math.min(sirky[rodic], 1.4);
+		const soucet = deti.reduce((s,j) => s + Math.sqrt(vahy[j]), 0);
+		let od = zaklad - sirka / 2;
+		for (const j of deti) {
+			sirky[j] = sirka * Math.sqrt(vahy[j]) / soucet;
+			uhel[j] = od + sirky[j] / 2;
+			hloubka[j] = rodic < 0 ? 1 : hloubka[rodic] + 1;
+			const krok = 0.46 * Math.pow(0.54, hloubka[j] - 1);
+			x[j] = (rodic < 0 ? 0 : x[rodic]) + krok * Math.cos(uhel[j]);
+			y[j] = (rodic < 0 ? 0 : y[rodic]) + krok * Math.sin(uhel[j]);
+			od += sirky[j];
+		}
+	}
+	return { x, y, uhel, rodice, hloubka };
+}

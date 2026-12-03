@@ -20,3 +20,7 @@ export function hlavniUroven(nadpisy: readonly {level: number}[]) {
 export function pocetSlotu(k1: number) {
 	return k1 > 16 ? 17 : Math.max(1, k1);
 }
+
+export function platneBezDetailu(indexy: unknown, pocet: number): indexy is number[] {
+	return Array.isArray(indexy) && indexy.every(i => Number.isInteger(i) && i >= 0 && i < pocet);
+}

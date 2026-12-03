@@ -76,6 +76,7 @@ export interface TextyObaluWebu {
   obsahJine(stav: number): string;
   obsahSit: string;
   obsahVadny: string;
+  obsahPametPlna: string;
   panelTextu: string;
   jenNadpisy: string;
 }
@@ -98,6 +99,7 @@ const OBAL_WEBU: Readonly<Record<JazykWebu, TextyObaluWebu>> = {
     obsahJine: (stav) => `The note content could not be loaded (HTTP ${stav}).`,
     obsahSit: 'The note content could not be loaded. Check the connection.',
     obsahVadny: 'The note content could not be read.',
+    obsahPametPlna: 'There is not enough cache space to load another note while these notes are in use.',
     panelTextu: 'Note text (read only)',
     jenNadpisy: 'Only headings of this note are published.',
   },
@@ -118,6 +120,7 @@ const OBAL_WEBU: Readonly<Record<JazykWebu, TextyObaluWebu>> = {
     obsahJine: (stav) => `Obsah poznámky se nepodařilo načíst (HTTP ${stav}).`,
     obsahSit: 'Obsah poznámky se nepodařilo načíst. Zkontroluj připojení.',
     obsahVadny: 'Obsah poznámky se nepodařilo přečíst.',
+    obsahPametPlna: 'V mezipaměti není místo pro další poznámku, dokud jsou ostatní poznámky otevřené nebo zobrazené na mapě.',
     panelTextu: 'Text poznámky (jen ke čtení)',
     jenNadpisy: 'Z této poznámky se zveřejňují jen nadpisy.',
   },

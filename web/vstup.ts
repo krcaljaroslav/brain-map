@@ -4,6 +4,7 @@
 // s jejím textem jen ke čtení. Rozložení, kreslení a ovládání mapy jsou celé v jádru.
 // V repu pluginu nesmí být nic o nasazení (cesta na disku, role, seznam složek): adresy se počítají relativně ke skriptu.
 import type { DataMapy } from '../src/adapter.ts';
+import { platneBezDetailu } from '../src/jadro/poznamka/rust.ts';
 import { jazykWebu, textyWebu, type TextyObaluWebu, type TextyWebu } from '../src/i18n.ts';
 import { vytvorMapu, type InstanceMapy } from '../src/jadro/mapa.ts';
 import { ikonaPrilohy, sestavStrom, type PoziceMD, type StromPoznamky, type UzelPoznamky } from '../src/jadro/poznamka/strom.ts';
@@ -127,8 +128,7 @@ export function pripravData(vstup: unknown, varuj: (zprava: string) => void = ()
 		varuj('Invalid kostra: shoots disabled');
 		delete data.kostra;
 	}
-	if (data.bezDetailu !== undefined && !(Array.isArray(data.nodes) && Array.isArray(data.bezDetailu) &&
-		data.bezDetailu.every(i => Number.isInteger(i) && i >= 0 && i < data.nodes.length))) {
+	if (data.bezDetailu !== undefined && !(Array.isArray(data.nodes) && platneBezDetailu(data.bezDetailu, data.nodes.length))) {
 		varuj('Invalid bezDetailu: automatic detail disabled');
 		delete data.bezDetailu;
 	}
@@ -170,35 +170,152 @@ function platnySoubor(vstup: unknown): vstup is SouborObsahu {
 		&& Array.isArray(p.headings) && Array.isArray(p.listItems) && Array.isArray(p.sections) && Array.isArray(p.embeds);
 }
 
-/**
- * Načítání stromu poznámky pro Note map (B4): soubor obsahu se stáhne až na vyžádání (tlačítko Note map, #16), vždy z generace,
- * kterou uvádí právě načtený data.json (starší generace server maže až po přepnutí). Chyba = Error s hláškou obalu, jádro ji ukáže
- * přes upozorni a mapa běží dál. Co z poznámky na web smí (allowlist, sken tajemství), rozhodl generátor; obal respektuje jenNadpisy.
- */
+type Duvod = 'rust' | 'klik';
+interface UlozenyStrom { soubor: SouborObsahu; strom: StromPoznamky; bajty: number }
+interface Cekatel {
+	duvod: Duvod;
+	doruc(strom: StromPoznamky): void;
+	selhal(chyba: unknown): void;
+	odpoj(): void;
+}
+interface UlohaStromu {
+	klic: string; cesta: string; revize: number; ridic: AbortController;
+	cekatele: Set<Cekatel>; spustena: boolean;
+}
+
 export function vytvorNacitaniStromu(data: unknown, adresaDat: string, stahni: typeof fetch, texty: TextyObaluWebu) {
-	const obsah = obsahDat(data);
+	let obsah = obsahDat(data), revize = 0, soubeh = 0, velikost = 0;
 	const uzelCesty = new Map<string, number>();
-	if (obsah) (data as DataMapy).nodes.forEach((uzel, i) => uzelCesty.set(uzel[4], i));
-	const nactene = new Map<string, SouborObsahu>();
-	return {
-		async nactiStrom(cesta: string): Promise<StromPoznamky> {
-			if (!obsah) throw new Error(texty.obsahNeni);
-			const i = uzelCesty.get(cesta), id = i === undefined ? null : obsah.soubory[i];
-			if (typeof id !== 'string' || !BEZPECNE_ID.test(id)) throw new Error(texty.obsahChybi);
-			let odpoved: Response;
-			try { odpoved = await stahni(new URL(`obsah/${obsah.generace}/${id}.json`, adresaDat).href); } catch { throw new Error(texty.obsahSit); }
-			if (!odpoved.ok) throw new Error(odpoved.status === 403 ? texty.obsah403 : odpoved.status === 404 ? texty.obsah404 : texty.obsahJine(odpoved.status));
-			let soubor: unknown, strom: StromPoznamky;
-			try {
-				soubor = await odpoved.json();
-				if (!platnySoubor(soubor)) throw new Error('soubor obsahu nemá tvar SouborObsahuWeb');
-				strom = sestavStrom(soubor.text.join('\n'), soubor.pozice, { cesta, jenNadpisy: soubor.jenNadpisy });
-			} catch { throw new Error(texty.obsahVadny); }
-			nactene.set(cesta, soubor);
-			return strom;
-		},
-		/** Poslední načtený soubor obsahu poznámky (text pro levý panel), null = zatím nenačten. */
-		soubor: (cesta: string): SouborObsahu | null => nactene.get(cesta) ?? null,
+	const maxBajtu = 8_000_000, maxPolozek = 24;
+	const lru = new Map<string, UlozenyStrom>();
+	const ulohy = new Map<string, UlohaStromu>();
+	let pripnute = new Map<string, number>(), cestaPanelu: string | null = null;
+	const zruseno = () => new DOMException('Aborted', 'AbortError');
+
+	function nastavData(nova: unknown) {
+		const dalsi = obsahDat(nova);
+		const zmenaGenerace = obsah?.generace !== dalsi?.generace;
+		if (zmenaGenerace) {
+			revize++;
+			for (const uloha of ulohy.values()) {
+				uloha.ridic.abort();
+				for (const c of uloha.cekatele) { c.odpoj(); c.selhal(zruseno()); }
+				uloha.cekatele.clear();
+			}
+			ulohy.clear(); lru.clear(); pripnute.clear(); cestaPanelu = null; velikost = 0;
+		}
+		obsah = dalsi;
+		uzelCesty.clear();
+		if (obsah) (nova as DataMapy).nodes.forEach((uzel, i) => uzelCesty.set(uzel[4], i));
+		return zmenaGenerace;
+	}
+	function klicPro(cesta: string) {
+		const i = uzelCesty.get(cesta), id = i === undefined ? null : obsah?.soubory[i];
+		return obsah && typeof id === 'string' && BEZPECNE_ID.test(id) ? obsah.generace + '/' + id : null;
+	}
+	function precti(klic: string) {
+		const polozka = lru.get(klic);
+		if (polozka) { lru.delete(klic); lru.set(klic, polozka); }
+		return polozka;
+	}
+	function uloz(klic: string, polozka: UlozenyStrom) {
+		// Jediný soubor větší než strop nelze připnout ani udržet pro panel.
+		if (polozka.bajty > maxBajtu) throw new Error(texty.obsahVadny);
+		let uvolnit = velikost - (lru.get(klic)?.bajty ?? 0) + polozka.bajty - maxBajtu;
+		let pocet = lru.size + (lru.has(klic) ? 0 : 1);
+		const odebrat: string[] = [];
+		for (const [k, stary] of lru) {
+			if (pocet <= maxPolozek && uvolnit <= 0) break;
+			if (k === klic || stary.strom.cesta === cestaPanelu || pripnute.has(stary.strom.cesta)) continue;
+			odebrat.push(k); pocet--; uvolnit -= stary.bajty;
+		}
+		if (pocet > maxPolozek || uvolnit > 0) throw new Error(texty.obsahPametPlna);
+		for (const k of [...odebrat, klic]) {
+			velikost -= lru.get(k)?.bajty ?? 0; lru.delete(k);
+		}
+		lru.set(klic, polozka); velikost += polozka.bajty;
+	}
+	async function proved(uloha: UlohaStromu) {
+		let odpoved: Response;
+		try {
+			odpoved = await stahni(new URL('obsah/' + uloha.klic + '.json', adresaDat).href, { signal: uloha.ridic.signal });
+		} catch { throw new Error(texty.obsahSit); }
+		if (!odpoved.ok) throw new Error(odpoved.status === 403 ? texty.obsah403 : odpoved.status === 404 ? texty.obsah404 : texty.obsahJine(odpoved.status));
+		const telo = await odpoved.arrayBuffer();
+		if (revize !== uloha.revize) throw zruseno();
+		if (!uloha.cekatele.size) {
+			const novejsi = lru.get(uloha.klic);
+			if (novejsi) return novejsi.strom;
+		}
+		let polozka: UlozenyStrom;
+		try {
+			const soubor: unknown = JSON.parse(new TextDecoder().decode(telo));
+			if (!platnySoubor(soubor)) throw new Error();
+			const strom = sestavStrom(soubor.text.join('\n'), soubor.pozice, { cesta: uloha.cesta, jenNadpisy: soubor.jenNadpisy });
+			polozka = {soubor, strom, bajty: telo.byteLength};
+		} catch { throw new Error(texty.obsahVadny); }
+		uloz(uloha.klic, polozka);
+		return polozka.strom;
+	}
+	function pustFrontu() {
+		while (soubeh < 2) {
+			let dalsi: UlohaStromu | undefined, poradi = Infinity;
+			for (const uloha of ulohy.values()) {
+				if (uloha.spustena) continue;
+				const vzdalenost = pripnute.get(uloha.cesta) ?? Infinity;
+				if (!dalsi || vzdalenost < poradi) { dalsi = uloha; poradi = vzdalenost; }
+				if ([...uloha.cekatele].some(c => c.duvod === 'klik')) { dalsi = uloha; break; }
+			}
+			if (!dalsi) return;
+			const uloha = dalsi;
+			uloha.spustena = true; soubeh++;
+			void dorucOdpoved(uloha);
+		}
+	}
+	async function dorucOdpoved(uloha: UlohaStromu) {
+		try {
+			const strom = await proved(uloha);
+			for (const c of uloha.cekatele) { c.odpoj(); c.doruc(strom); }
+		} catch (chyba) {
+			for (const c of uloha.cekatele) { c.odpoj(); c.selhal(chyba); }
+		} finally {
+			// Odhlášení a uvolnění místa proběhne před další mikrotaskou čekatele.
+			soubeh--;
+			if (ulohy.get(uloha.klic) === uloha) ulohy.delete(uloha.klic);
+			pustFrontu();
+		}
+	}
+	async function pozadujStrom(cesta: string, duvod: Duvod, signal: AbortSignal): Promise<StromPoznamky> {
+		if (signal.aborted) throw zruseno();
+		const klic = klicPro(cesta);
+		if (!klic) throw new Error(obsah ? texty.obsahChybi : texty.obsahNeni);
+		const polozka = precti(klic);
+		if (polozka) return polozka.strom;
+		const uloha = ulohy.get(klic) ?? {
+			klic, cesta, revize, ridic: new AbortController(), cekatele: new Set<Cekatel>(), spustena: false,
+		};
+		ulohy.set(klic, uloha);
+		return new Promise((doruc, selhal) => {
+			const odhlas = () => {
+				uloha.cekatele.delete(cekatel);
+				selhal(zruseno());
+				if (uloha.cekatele.size === 0) {
+					uloha.ridic.abort();
+					ulohy.delete(klic);
+				}
+			};
+			const cekatel: Cekatel = {duvod, doruc, selhal, odpoj: () => signal.removeEventListener('abort', odhlas)};
+			uloha.cekatele.add(cekatel);
+			signal.addEventListener('abort', odhlas, {once:true});
+			pustFrontu();
+		});
+	}
+	nastavData(data);
+	return { pozadujStrom, nastavData,
+		pripniStromy(cesty: string[]) { pripnute = new Map(cesty.map((c,i) => [c,i])); },
+		pripniPanel(cesta: string | null) { cestaPanelu = cesta; },
+		nactiStrom: (cesta: string) => pozadujStrom(cesta, 'klik', new AbortController().signal),
+		soubor: (cesta: string) => precti(klicPro(cesta) ?? '')?.soubor ?? null,
 	};
 }
 
@@ -908,8 +1025,11 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 			otevri: (cesta) => okno.location.assign(odkazObsidian(volbaVaultu.jmeno(), cesta)),
 			upozorni: (zprava) => ukazStav(zprava, false, true),
 			textyNoteMap: texty.noteMap,
-			nactiStrom: (cesta) => nacitani.nactiStrom(cesta),
+			pozadujStrom: nacitani.pozadujStrom,
+			pripniStromy: nacitani.pripniStromy,
+			novaDataStromu: nacitani.nastavData,
 			otevrenaPoznamka: (strom) => {
+				nacitani.pripniPanel(strom?.cesta ?? null);
 				if (strom) { panelTextu.ukaz(strom, nacitani.soubor(strom.cesta)); odsadPanelTextu(); } else panelTextu.skryj();
 			},
 			// záběr Note map vedle panelu textu: na šířce leží vlevo (záběr vpravo od něj, panel výběru je pod ním ve stejném sloupci),
