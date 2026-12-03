@@ -67,6 +67,7 @@ export function postavDom(dokument: Document, kontejner: HTMLElement, t: TextyMa
 		el('section', { klic: 'panel', class: 'panel', hidden: true, 'aria-live': 'polite' }, [
 			// ladeni2: přepínač sbalení karty jen s otevřenou Note map (jádro ho ukáže); bez třídy tlacitko-ikona, × zůstává první ikonou
 			el('div', { class: 'panel-hlava' }, [el('h2', { klic: 'panel-nazev' }),
+				...(noteMap ? [el('span', { klic: 'panel-navic', hidden: true })] : []),
 				...(noteMap ? [tlacitko('panel-karta', '▾', { class: 'tlacitko panel-karta', 'aria-expanded': 'true', 'aria-label': noteMap.sbalitKartu, title: noteMap.sbalitKartu, hidden: true })] : []),
 				tlacitko('panel-zavrit', '×', { class: 'tlacitko tlacitko-ikona', 'aria-label': t.zrusitVyber })]),
 			el('p', { klic: 'panel-cesta', class: 'panel-cesta' }),

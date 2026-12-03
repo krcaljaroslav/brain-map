@@ -893,6 +893,13 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu) {
 	};
 	return {
 		prvek: panel,
+		nacita(cesta: string): void {
+			nazev.textContent = cesta;
+			poznamka.hidden = true;
+			telo.replaceChildren();
+			usek = null; strom = null;
+			panel.hidden = false;
+		},
 		ukaz(novyStrom: StromPoznamky, soubor: SouborObsahu | null): void {
 			nazev.textContent = novyStrom.uzly[0]?.text ?? '';
 			poznamka.hidden = !novyStrom.jenNadpisy;
@@ -1028,6 +1035,7 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 			pozadujStrom: nacitani.pozadujStrom,
 			pripniStromy: nacitani.pripniStromy,
 			novaDataStromu: nacitani.nastavData,
+			nacitaPoznamku: cesta => { nacitani.pripniPanel(cesta); panelTextu.nacita(cesta); odsadPanelTextu(); },
 			otevrenaPoznamka: (strom) => {
 				nacitani.pripniPanel(strom?.cesta ?? null);
 				if (strom) { panelTextu.ukaz(strom, nacitani.soubor(strom.cesta)); odsadPanelTextu(); } else panelTextu.skryj();
@@ -1070,6 +1078,10 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 		};
 		if (panelVyberu && typeof okno.ResizeObserver === 'function') new okno.ResizeObserver(odsadPanelTextu).observe(panelVyberu);
 		okno.addEventListener('resize', odsadPanelTextu);
+		dokument.addEventListener('keydown', e => {
+			if (e.key === 'Escape' && !panelTextu.prvek.hidden && mapa?.ladeni.rezim === '2d' &&
+				(e.target === dokument.body || panelTextu.prvek.contains(e.target as Node))) mapa.zavriPoznamku();
+		});
 		dokument.body.append(panelTextu.prvek);
 	}).catch((chyba: unknown) => {
 		ukazStav(texty.mapa.nacteniSelhalo(duvodChyby(chyba, texty)), true);

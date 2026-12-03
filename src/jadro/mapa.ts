@@ -18,7 +18,7 @@ import type { DataMapy, Vazba, Uzel } from '../adapter.ts';
 import { vytvorPohled3d, platnaKamera3d, type Kamera3d } from './mozek3d.ts';
 import { postavDom } from './mapa-dom.ts';
 import { vychoziTextyMapy, vychoziTextyHistorie, vychoziTextyNoteMap, type TextyHistorie, type TextyMapy, type TextyNoteMap } from './texty-mapy.ts';
-import { kresliDendrit, vytvorBufferDendritu, kresliNoteMapu, textPopisku, zasahNoteMap, prahyZoomu, type VysledekNoteMap } from './poznamka/kresleni2d.ts';
+import { bodyDendritu, kresliDendrit, vytvorBufferDendritu, kresliNoteMapu, textPopisku, zasahNoteMap, prahyZoomu, type VysledekNoteMap } from './poznamka/kresleni2d.ts';
 import { rozlozRust, rozlozNoteMap, type RozlozeniNoteMap } from './poznamka/rozlozeni.ts';
 import type { StromPoznamky, UzelPoznamky } from './poznamka/strom.ts';
 
@@ -58,6 +58,8 @@ export interface VolbyMapy {
 	novaDataStromu?(data: DataMapy): boolean;
 	/** Uzel Note map vybraný v mapě (klik), null = výběr zrušen; hostitel podle něj posune editor. */
 	vybranUzelPoznamky?(uzel: UzelPoznamky | null): void;
+	/** Hostitel ukáže panel i během prvního požadavku na obsah. */
+	nacitaPoznamku?(cesta: string): void;
 	/** Note map otevřená nebo přestavěná (její strom), nebo zavřená (null); hostitel podle ní ukáže nebo skryje text poznámky. */
 	otevrenaPoznamka?(strom: StromPoznamky | null): void;
 	/**
@@ -251,7 +253,20 @@ type RostouciStrom = { ridic: AbortController; hotovo: boolean; vybrany: boolean
 const rostouciStromy = new Map<number, RostouciStrom>();
 let cekajiciKlik: AbortController | null = null;
 const kresleneStromy = new Set<number>();
-const popiskyStromu: Obdelnik[] = [];
+interface PanelRustu {
+	uzel: number;
+	strom: StromPoznamky | null;
+	vetev: number;
+	slot: number;
+	stavPred: StavPohledu;
+	letem: boolean;
+	letOtevreni?: Let2d;
+	cilPred: number;
+	roz?: ReturnType<typeof rozlozRust>;
+	vrstva: CanvasRenderingContext2D;
+}
+let panelRustu: PanelRustu | null = null;
+const popiskyStromu: (Obdelnik & {u: number; j: number})[] = [];
 const kresleneSloty = new Map<number, number[]>();
 type VrstvaVyhonku = { ctx: CanvasRenderingContext2D; zaber: string; prahy?: typeof prahyPlatna };
 const vrstvaVyhonku: VrstvaVyhonku = { ctx: platnoVyhonku.getContext('2d')!, zaber: '' };
@@ -926,6 +941,15 @@ function kresliStatiku() {
 	for (let i = 0; i < pocet; i++) if (individualni[i]) podpis = (podpis * 31 + i) >>> 0;
 	if (podpis !== verzeViditelnosti) { verzeViditelnosti = podpis; kotva = null; }
 	if (zavislostiZapnute) kresliZavislosti(c);
+	if (typeof panelRustu !== 'undefined' && panelRustu) {
+		const v = panelRustu.vrstva;
+		if (v.canvas.width !== statika.width) v.canvas.width = statika.width;
+		if (v.canvas.height !== statika.height) v.canvas.height = statika.height;
+		v.setTransform(dpr, 0, 0, dpr, 0, 0);
+		v.clearRect(0, 0, sirka, vyska);
+		v.globalCompositeOperation = 'lighter';
+		v.lineCap = 'round'; v.lineJoin = 'round';
+	}
 	if (typeof kresleneSloty !== 'undefined') kresliVrstuVyhonku(c, vrstvaVyhonku);
 	if (ladeniPrepinace.popisky) kresliPopisky(c);
 	c.globalCompositeOperation = 'source-over';
@@ -934,12 +958,27 @@ function kresliStatiku() {
 	statikaSpinava = false;
 	verzeStatiky++;
 }
+function zvyrazniStromPanelu(c: CanvasRenderingContext2D, panel: PanelRustu) {
+	c.save();
+	c.globalAlpha = 1;
+	c.globalCompositeOperation = 'source-over';
+	if (ladeniPrepinace.ztlumeniPoznamky) {
+		c.fillStyle = 'rgba(4,6,16,0.8)';
+		c.fillRect(0, 0, sirka, vyska);
+	}
+	const u = panel.uzel;
+	const [x, y] = naObrazovku(px[u], py[u], meritkoZ(u));
+	c.drawImage(panel.vrstva.canvas, 0, 0, sirka, vyska);
+	if (kotvaSbaleni(u) === u) kresliZari(c, x, y, polomerBodu(u) * meritkoZ(u) * 2.6, barvaRgb[u], barva[u], true, 1);
+	c.globalAlpha = 1;
+	c.restore();
+}
 function kresliVrstuVyhonku(c: CanvasRenderingContext2D, vrstva?: VrstvaVyhonku) {
 	if (!let_) uvolniCilPonoru();
 	if (!ladeniPrepinace.vyhonky || !kostra.length || pohled.k <= meritkoCelku * TOLERANCE_PRAHU) {
 		kresleneSloty.clear();
 		if (vrstva) vrstva.zaber = '';
-		if (volby.pozadujStrom) uvolniStromy();
+		if (volby.pozadujStrom || (typeof rostouciStromy !== 'undefined' && rostouciStromy.size)) uvolniStromy();
 		return;
 	}
 	const stav = [kFit, meritkoCelku, hloubkaZapnuta, vyhonkyOd].join('|');
@@ -965,9 +1004,13 @@ function kresliVrstuVyhonku(c: CanvasRenderingContext2D, vrstva?: VrstvaVyhonku)
 		c.drawImage(vrstva.ctx.canvas, 0, 0);
 		c.restore();
 	}
-	if (volby.pozadujStrom) {
+	if (typeof panelRustu !== 'undefined' && panelRustu) {
+		const u = panelRustu.uzel, [x, y] = naObrazovku(px[u], py[u], meritkoZ(u));
+		kresliVyhonky(panelRustu.vrstva, u, x, y, null, prahyPlatna[u] ??= prahyRustu(u));
+	}
+	if (volby.pozadujStrom || (typeof panelRustu !== 'undefined' && panelRustu) || (typeof rostouciStromy !== 'undefined' && rostouciStromy.size)) {
 		if (ladeniPrepinace.vetve !== false) kresliStromy(c);
-		else if (rostouciStromy.size) uvolniStromy();
+		else if (typeof rostouciStromy !== 'undefined' && rostouciStromy.size) uvolniStromy();
 	}
 }
 function uhelSlotu(cestaUzlu: string, slot: number, slotu: number) {
@@ -985,7 +1028,7 @@ function kmenVyhonku(cestaUzlu: string, slot: number, slotu: number, delka: numb
 function delkaKmene(v: number, prahy: ReturnType<typeof prahyRustu>, rust: number) {
 	return 0.22 * Math.min(v, prahy.vetveOd) * rust;
 }
-function kresliVyhonky(c: CanvasRenderingContext2D, u: number, x: number, y: number, sloty: Map<number, number[]>, prahy = prahyRustu(u), podklad?: CanvasRenderingContext2D) {
+function kresliVyhonky(c: CanvasRenderingContext2D, u: number, x: number, y: number, sloty: Map<number, number[]> | null, prahy = prahyRustu(u), podklad?: CanvasRenderingContext2D) {
 	if (kotvaSbaleni(u) !== u) return;
 	const v = pohled.k * prahy.jednotka;
 	const t = hladce((v / prahy.vOd - 1) / 0.5);
@@ -996,7 +1039,7 @@ function kresliVyhonky(c: CanvasRenderingContext2D, u: number, x: number, y: num
 	const delka = delkaKmene(v, prahy, t);
 	// Prázdný záběr se plátna nedotkne. První viditelná poznámka připraví vrstvu
 	// ve fyzických pixelech podkladu; překryvy se sčítají v obou plátnech stejně.
-	if (podklad && !sloty.size) {
+	if (podklad && !sloty?.size) {
 		if (c.canvas.width !== podklad.canvas.width) c.canvas.width = podklad.canvas.width;
 		if (c.canvas.height !== podklad.canvas.height) c.canvas.height = podklad.canvas.height;
 		c.setTransform(1, 0, 0, 1, 0, 0);
@@ -1022,7 +1065,7 @@ function kresliVyhonky(c: CanvasRenderingContext2D, u: number, x: number, y: num
 		ids.push(slot);
 	}
 	c.restore();
-	sloty.set(u, ids);
+	sloty?.set(u, ids);
 }
 async function pozadujStrom(u: number, duvod: 'rust' | 'klik', signal: AbortSignal) {
 	return volby.pozadujStrom ? volby.pozadujStrom(cesta[u], duvod, signal) : volby.nactiStrom!(cesta[u]);
@@ -1040,7 +1083,10 @@ function kresliStromy(c: CanvasRenderingContext2D) {
 	kresleneStromy.clear(); popiskyStromu.length = 0;
 	const kandidati: {u: number; x: number; y: number; vzdalenost: number}[] = [];
 	const drzet = new Set<number>();
+	const panel = typeof panelRustu !== 'undefined' ? panelRustu : null;
+	const cil = panel?.uzel ?? poznamka?.uzel;
 	for (const u of kresleneSloty.keys()) {
+		if (!volby.pozadujStrom && (u !== cil || !panel?.strom)) continue;
 		if (bezDetailu.has(u)) continue;
 		const prahy = prahyPlatna[u]!, v = pohled.k * prahy.jednotka;
 		if (v >= prahy.odhlaseni) drzet.add(u);
@@ -1048,7 +1094,19 @@ function kresliStromy(c: CanvasRenderingContext2D) {
 			continue;
 		}
 		const [x,y] = naObrazovku(px[u], py[u], meritkoZ(u));
-		kandidati.push({u, x, y, vzdalenost: u === poznamka?.uzel ? -1 : (x - sirka/2)**2 + (y - vyska/2)**2});
+		kandidati.push({u, x, y, vzdalenost: u === cil ? -1 : (x - sirka/2)**2 + (y - vyska/2)**2});
+	}
+	// Po letu nebo posunu může být na plátně větev cíle, i když kořen leží za okrajem.
+	if (panel?.strom && !kresleneSloty.has(panel.uzel) && !bezDetailu.has(panel.uzel) && kotvaSbaleni(panel.uzel) === panel.uzel) {
+		const u = panel.uzel, [x, y] = naObrazovku(px[u], py[u], meritkoZ(u));
+		const t = prahyPlatna[u] ??= prahyRustu(u);
+		if (pohled.k * t.jednotka > t.vetveOd) {
+			panel.roz ??= rozlozeniProRust(u, panel.strom);
+			if (kresliVetveStromu(c, u, x, y, panel.strom, panel.roz, 'prunik')) {
+				kandidati.push({u, x, y, vzdalenost: -1});
+				drzet.add(u);
+			}
+		}
 	}
 	kandidati.sort((a,b) => a.vzdalenost - b.vzdalenost || a.u - b.u);
 	const vybrane = kandidati.slice(0, 6);
@@ -1065,17 +1123,25 @@ function kresliStromy(c: CanvasRenderingContext2D) {
 		if (!r) {
 			const novy: RostouciStrom = {ridic: new AbortController(), hotovo: false, vybrany: true};
 			rostouciStromy.set(u, novy);
+			if (panel?.uzel === u && panel.strom) {
+				pouzijStromProRust(u, novy, panel.strom);
+				if (kresliVetveStromu(panel.vrstva, u, x, y, panel.strom, novy.roz!)) kresleneStromy.add(u);
+				continue;
+			}
 			void pozadujStrom(u, 'rust', novy.ridic.signal).then(strom => {
 				if (novy.ridic.signal.aborted) return;
 				if (novy.vybrany) pouzijStromProRust(u, novy, strom);
 				else rostouciStromy.delete(u);
 			}, () => { novy.hotovo = true; });
-		} else if (r.strom && r.roz && kresliVetveStromu(c,u,x,y,r.strom,r.roz)) kresleneStromy.add(u);
+		} else if (r.strom && r.roz && kresliVetveStromu(panel?.uzel === u ? panel.vrstva : c, u, x, y, r.strom, r.roz)) kresleneStromy.add(u);
 	}
 }
-function pouzijStromProRust(u: number, r: RostouciStrom, strom: StromPoznamky) {
+function rozlozeniProRust(u: number, strom: StromPoznamky) {
 	const n = pocetSlotu(kostra[u]!);
-	r.roz = rozlozRust(strom, Array.from({length: n}, (_, j) => uhelSlotu(cesta[u], j, n)));
+	return rozlozRust(strom, Array.from({length: n}, (_, j) => uhelSlotu(cesta[u], j, n)));
+}
+function pouzijStromProRust(u: number, r: RostouciStrom, strom: StromPoznamky) {
+	r.roz = rozlozeniProRust(u, strom);
 	r.strom = strom;
 	r.hotovo = true;
 	zneplatniStatiku();
@@ -1094,14 +1160,20 @@ function viditelnyDendrit(kusu: number) {
 	}
 	return false;
 }
-function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y: number, strom: StromPoznamky, roz: ReturnType<typeof rozlozRust>) {
+type DotazVetve = {x: number; y: number; vzdalenost2: number; uzel: number; vetev: number};
+function vzdalenostUsecky2(x: number, y: number, ax: number, ay: number, bx: number, by: number) {
+	const dx = bx - ax, dy = by - ay;
+	const t = Math.max(0, Math.min(1, ((x-ax)*dx + (y-ay)*dy) / (dx*dx + dy*dy || 1)));
+	return (x-ax-t*dx)**2 + (y-ay-t*dy)**2;
+}
+function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y: number, strom: StromPoznamky, roz: ReturnType<typeof rozlozRust>, dotaz?: DotazVetve | 'prunik') {
 	const prahy = prahyPlatna[u]!, v = pohled.k * prahy.jednotka;
 	const rust = hladce((v - prahy.vetveOd) / (prahy.vetvePlne - prahy.vetveOd));
 	if (rust <= 0) return false;
 	const n = pocetSlotu(kostra[u]!), kmene = Array.from({length:n}, (_,s) => kmenVyhonku(cesta[u], s, n, delkaKmene(v, prahy, 1)));
 	const barvy = barvyPoznamky(u);
 	let kresleno = false;
-	c.save();
+	if (!dotaz) c.save();
 	for (const uzel of strom.uzly) {
 		const j = uzel.id, rodic = roz.rodice[j];
 		if (!roz.hloubka[j] || (uzel.druh === 'veta' && v < prahy.vety)) continue;
@@ -1112,6 +1184,18 @@ function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y:
 		const bx = kx + r * roz.x[j], by = ky + r * roz.y[j];
 		const smer = rodic < 0 ? kmen.uhel : roz.uhel[rodic];
 		const barva = barvy[slot];
+		if (dotaz) {
+			const kusu = bodyDendritu(dendrit, ax, ay, smer, bx, by, roz.uhel[j], strom.cesta+'#'+j);
+			if (dotaz === 'prunik') {
+				if (kusu > 0 && viditelnyDendrit(kusu)) return true;
+				continue;
+			}
+			for (let i = 1; i <= kusu; i++) {
+				const d2 = vzdalenostUsecky2(dotaz.x, dotaz.y, dendrit.x[i-1], dendrit.y[i-1], dendrit.x[i], dendrit.y[i]);
+				if (d2 < dotaz.vzdalenost2) { dotaz.vzdalenost2 = d2; dotaz.uzel = u; dotaz.vetev = j; }
+			}
+			continue;
+		}
 		const kusu = kresliDendrit(c, dendrit, ax, ay, smer, bx, by, roz.uhel[j], 2.2, 1.8 / Math.sqrt(roz.hloubka[j]), barva, rust, 1, strom.cesta+'#'+j);
 		kresleno ||= viditelnyDendrit(kusu);
 		if (!ladeniPrepinace.popisky || bx < 0 || by < 0 || bx >= sirka || by >= vyska) continue;
@@ -1124,12 +1208,58 @@ function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y:
 		const vlevo = Math.cos(roz.uhel[j]) < 0, x0 = vlevo ? bx-w-3 : bx+3, x1 = x0+w;
 		const y0 = by-velikost, y1 = by+2;
 		if (x1 < 0 || x0 > sirka || popiskyStromu.some(b => x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0)) continue;
-		popiskyStromu.push({x0,x1,y0,y1});
+		popiskyStromu.push({x0,x1,y0,y1,u,j});
 		c.globalAlpha = alfa; c.fillStyle = barva; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
 		c.fillText(text,x0,by);
 	}
-	c.restore();
+	if (!dotaz) c.restore();
 	return kresleno;
+}
+function klikNaRostouciVetev(x: number, y: number, zasazenyUzel: number) {
+	for (const b of popiskyStromu) {
+		if ((zasazenyUzel < 0 || b.u === zasazenyUzel) && x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) {
+			otevriPanelPoznamky(b.u, b.j);
+			return true;
+		}
+	}
+	const dotaz: DotazVetve = {x, y, vzdalenost2: 8**2, uzel: -1, vetev: -1};
+	for (const u of kresleneStromy) {
+		if (zasazenyUzel >= 0 && u !== zasazenyUzel) continue;
+		const r = rostouciStromy.get(u);
+		if (!r?.strom || !r.roz) continue;
+		const [sx, sy] = naObrazovku(px[u], py[u], meritkoZ(u));
+		kresliVetveStromu(ctx, u, sx, sy, r.strom, r.roz, dotaz);
+	}
+	if (dotaz.uzel >= 0) {
+		otevriPanelPoznamky(dotaz.uzel, dotaz.vetev);
+		return true;
+	}
+	// Kmen je vidět i před stažením stromu. Konkrétní ID jeho nadpisu zná až odpověď na klik.
+	let trefa: {u: number; slot: number} | null = null;
+	for (const [u, sloty] of kresleneSloty) {
+		if (zasazenyUzel >= 0 && u !== zasazenyUzel) continue;
+		const [sx, sy] = naObrazovku(px[u], py[u], meritkoZ(u));
+		const t = prahyPlatna[u]!, v = pohled.k * t.jednotka;
+		const delka = delkaKmene(v, t, hladce((v / t.vOd - 1) / 0.5));
+		const vzdalenost = Math.hypot(x-sx, y-sy);
+		if (vzdalenost < 14 || vzdalenost > 1.6*delka + 8) continue;
+		for (const slot of sloty) {
+			const b = kmenVyhonku(cesta[u], slot, sloty.length, delka);
+			const kroku = Math.max(6, Math.ceil(Math.sqrt(delka)));
+			let ax = sx, ay = sy;
+			for (let i = 1; i <= kroku; i++) {
+				const f = i/kroku, g = 1-f;
+				const bx = sx + 3*g*g*f*b.cx + 3*g*f*f*b.cx2 + f*f*f*b.dx;
+				const by = sy + 3*g*g*f*b.cy + 3*g*f*f*b.cy2 + f*f*f*b.dy;
+				const d2 = vzdalenostUsecky2(x,y,ax,ay,bx,by);
+				if (d2 < dotaz.vzdalenost2) { dotaz.vzdalenost2 = d2; trefa = {u,slot}; }
+				ax = bx; ay = by;
+			}
+		}
+	}
+	if (!trefa) return false;
+	otevriPanelPoznamky(trefa.u, -1, trefa.slot);
+	return true;
 }
 function mimoObrazovku(i: number) {
 	// podstrom leží mezi průměty svého těžiště pro krajní z; pryč je, až když jsou obě koule s rezervou mimo plátno
@@ -1538,6 +1668,7 @@ function letZPanelu(i: number, zpet = false) {
  letNa(i, true);
 }
 function vyber(i: number) {
+ if (typeof panelRustu !== 'undefined' && panelRustu && panelRustu.uzel !== i) zavriPanelRustu(false);
  if (typeof cekajiciKlik !== 'undefined' && cekajiciKlik && i !== vybrany) odhlasKlik();
  // výběr jiného uzlu (hledání, panel) Note map zavře bez návratu pohledu
  if (typeof poznamka !== 'undefined' && poznamka && i !== poznamka.uzel) zavriPoznamku(false);
@@ -1554,7 +1685,13 @@ function naplnPanel() {
 	if (vybrany < 0) { panel.hidden = true; return; }
 	const i = vybrany, slozka = typ[i] === 0;
 	panel.hidden = false;
+	const navic = typeof kostra !== 'undefined' ? (kostra[i] ?? 0) - 16 : 0;
 	prvek('panel-nazev').textContent = jmeno[i];
+	const souhrn = prvek('panel-navic');
+	if (souhrn) {
+		souhrn.hidden = navic <= 0;
+		souhrn.textContent = navic > 0 ? '+' + navic : '';
+	}
 	prvek('panel-cesta').textContent = typ[i] === undefined ? '' : i === 0 ? texty.korenVaultu : cesta[i];
 	const cisla = prvek('panel-cisla');
 	cisla.replaceChildren();
@@ -1748,6 +1885,7 @@ function nactiVolbyPoznamky() {
 // obnovit = false: výběr jiného uzlu nebo poznámka zmizela z dat - pohled zůstane, jak je. Úvodní let Note map se zastaví
 // vždy (jiný let, třeba letNa z hledání, zůstane): jinak by po zavření dál přibližoval vault k poznámce.
 function zavriPoznamku(obnovit = true) {
+	if (typeof panelRustu !== 'undefined' && panelRustu) { zavriPanelRustu(obnovit); return; }
 	odhlasKlik();
 	if (!poznamka) return;
 	const stav = poznamka.stavPred;
@@ -1836,19 +1974,107 @@ function barvyPoznamky(u: number) {
 function naplnPanelPoznamky(i: number) {
 	const tlacitko = prvky.get('panel-notemap'), uzelEl = prvky.get('panel-uzel');
 	if (!tlacitko || !uzelEl) return;
-	const otevrena = poznamka !== null && poznamka.uzel === i;
+	const panel = typeof panelRustu !== 'undefined' ? panelRustu : null;
+	const otevrena = poznamka?.uzel === i || panel?.uzel === i;
 	tlacitko.hidden = !(i < pocet && typ[i] === 1) || !(otevrena || volby.pozadujStrom || volby.nactiStrom);
 	tlacitko.textContent = otevrena ? textyNoteMap.zavritNoteMap : textyNoteMap.noteMap;
 	tlacitko.setAttribute('aria-pressed', String(otevrena));
-	const uzel = otevrena && poznamka!.vybranyUzel >= 0 ? poznamka!.strom.uzly[poznamka!.vybranyUzel] : null;
+	const uzel = panel?.strom ? panel.strom.uzly[panel.vetev] : poznamka && poznamka.vybranyUzel >= 0 ? poznamka.strom.uzly[poznamka.vybranyUzel] : null;
 	uzelEl.hidden = !uzel;
 	uzelEl.textContent = uzel ? uzel.text : '';
 	aktualizujKartu();
 }
 // × a Zrušit výběr s otevřenou Note map: nejdřív vrátí pohled a výběr z doby otevření, pak výběr zruší
 function zrusVyber() {
+	if (typeof panelRustu !== 'undefined' && panelRustu) { zavriPanelRustu(); return; }
 	if (poznamka) zavriPoznamku();
 	vyber(-1);
+}
+function zavriPanelRustu(obnovit = true) {
+	const panel = panelRustu;
+	if (!panel) return;
+	panelRustu = null;
+	odhlasKlik();
+	if (let_ && let_ === panel.letOtevreni) let_ = null;
+	volby.otevrenaPoznamka?.(null);
+	prvek('panel').classList.remove('s-notemap');
+	if (obnovit && panel.letem) {
+		cilPonoru = panel.cilPred;
+		pouzijStavPohledu(panel.stavPred, false);
+	} else if (obnovit) {
+		vyber(panel.stavPred.vybrany === null ? -1 : cesta.indexOf(panel.stavPred.vybrany));
+	} else naplnPanel();
+	zneplatniStatiku();
+}
+function uzelSlotu(strom: StromPoznamky, slot: number) {
+	if (slot === 16) return -1; // souhrn zastupuje několik sekcí
+	const hlavni = strom.uzly.find(uzel => uzel.id > 0 && uzel.vetev === slot);
+	if (hlavni) return hlavni.id;
+	return slot === 0 ? strom.uzly.find(u => u.id > 0 && !(u.druh === 'nadpis' && u.uroven === 1))?.id ?? -1 : -1;
+}
+function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
+	if (u < 0 || typ[u] !== 1 || pozastaveno || (!volby.pozadujStrom && !volby.nactiStrom)) return;
+	if (panelRustu?.uzel === u) {
+		panelRustu.slot = slot;
+		panelRustu.vetev = slot >= 0 && panelRustu.strom ? uzelSlotu(panelRustu.strom, slot) : vetev;
+		naplnPanel();
+		if (panelRustu.strom) volby.vybranUzelPoznamky?.(panelRustu.strom.uzly[panelRustu.vetev] ?? null);
+		return;
+	}
+	ukonciHistorii();
+	const stavPred = panelRustu?.stavPred ?? stavPohledu();
+	if (!stavPred) return;
+	const cilPred = panelRustu?.cilPred ?? cilPonoru;
+	const predchoziLet = panelRustu?.letem ?? false;
+	if (panelRustu) zavriPanelRustu(false);
+	prerusLet();
+	zrusPlynulyZoom();
+	odhlasKlik();
+	if (vybrany !== u) vyber(u);
+	const prahy = prahyRustu(u);
+	const letet = slot < 0 && vetev < 0 && pohled.k * prahy.jednotka < prahy.vetveOd;
+	const panel: PanelRustu = {
+		uzel: u, vetev, slot, stavPred, cilPred, letem: letet || predchoziLet, strom: null,
+		vrstva: vytvorPrvek(dokument, 'canvas').getContext('2d')!,
+	};
+	panelRustu = panel;
+	prvek('panel').classList.add('s-notemap');
+	naplnPanel();
+	volby.nacitaPoznamku?.(cesta[u]);
+	if (letet) {
+		const k = kProTlacitko(u), [x0,y0,x1,y1] = volnaPlochaPoznamky(), s = meritkoZ(u);
+		let fx = (x0+x1)/2, fy = (y0+y1)/2;
+		// Při velkém f leží všechny začátky větví za okrajem. Přesuň první rozvětvení do volné plochy.
+		if (!bezDetailu.has(u) && kostra[u] != null) {
+			const n = pocetSlotu(kostra[u]), delka = delkaKmene(prahy.cil, prahy, 1);
+			const kmene = Array.from({length: n}, (_, j) => kmenVyhonku(cesta[u], j, n, delka));
+			if (!kmene.some(b => Math.abs(b.dx) < (x1-x0)/2 && Math.abs(b.dy) < (y1-y0)/2)) {
+				fx -= kmene[0].dx; fy -= kmene[0].dy;
+			}
+		}
+		const x = sirka / 2 + (fx - sirka / 2) / s - px[u] * k;
+		const y = vyska / 2 + (fy - vyska / 2) / s - py[u] * k;
+		panel.letOtevreni = let_ = {od: {...pohled}, cil: {k,x,y}, start: performance.now(), trvani: TRVANI_PONORU,
+			kotva: [px[u],py[u]], maxLn: Math.log(MAX_POMER_SNIMKU), poTe: aktualizujCelek};
+	}
+	const ridic = new AbortController();
+	cekajiciKlik = ridic;
+	void pozadujStrom(u, 'klik', ridic.signal).then(strom => {
+		if (ridic.signal.aborted || panelRustu !== panel) return;
+		panel.strom = strom;
+		if (panel.slot >= 0) panel.vetev = uzelSlotu(strom, panel.slot);
+		const rust = rostouciStromy.get(u);
+		if (rust?.vybrany && rust.hotovo && !rust.strom && !bezDetailu.has(u)) pouzijStromProRust(u, rust, strom);
+		naplnPanel();
+		volby.otevrenaPoznamka?.(strom);
+		if (panel.vetev >= 0) volby.vybranUzelPoznamky?.(strom.uzly[panel.vetev] ?? null);
+		zneplatniStatiku();
+	}, chyba => {
+		if (ridic.signal.aborted || panelRustu !== panel) return;
+		zavriPanelRustu();
+		if (chyba?.name !== 'AbortError') volby.upozorni?.(String(chyba?.message ?? chyba));
+	}).finally(() => { if (cekajiciKlik === ridic) cekajiciKlik = null; });
+	zneplatniStatiku();
 }
 function prepniPoznamku() {
 	if (vybrany < 0 || vybrany >= pocet || typ[vybrany] !== 1) return;
@@ -1869,7 +2095,11 @@ function prepniPoznamku() {
 function napojPoznamku() {
 	aktualizujNastaveniPoznamky();
 	const tlacitko = prvky.get('panel-notemap');
-	if (tlacitko) naslouchej(tlacitko, 'click', () => prepniPoznamku());
+	if (tlacitko) naslouchej(tlacitko, 'click', () => {
+		if (pohled3dAktivni || poznamka) prepniPoznamku();
+		else if (panelRustu) zavriPanelRustu();
+		else otevriPanelPoznamky(vybrany);
+	});
 	const zpet = prvky.get('notemap-zpet');
 	if (zpet) naslouchej(zpet, 'click', () => navratDoVaultu());
 	const karta = prvky.get('panel-karta');
@@ -1892,13 +2122,26 @@ function aktualizujNastaveniPoznamky() {
 	aktualizujKartu();
 }
 function ladeniPoznamky() {
+	if (typeof panelRustu !== 'undefined' && panelRustu) {
+		const p = panelRustu;
+		const uzly = p.strom?.uzly ?? [];
+		const roz = p.roz ?? rostouciStromy.get(p.uzel)?.roz;
+		// Samostatná Note map má vlastní body a sémantické měřítko. Panel ve vaultu kreslí tahy a popisky.
+		return {
+			otevrena: true, panelRustu: true, cesta: cesta[p.uzel], uzel: p.uzel, uzlu: uzly.length, vybranyUzel: p.vetev,
+			z: null, sPoz: null, kOtevreni: null, pozice: roz ? [Array.from(roz.x), Array.from(roz.y)] : [[], []],
+			body: [], popisky: popiskyStromu.filter(b => b.u === p.uzel).map(({j: id, x0, y0, x1, y1}) => ({id, x0, y0, x1, y1})),
+			vynechano: null, obalPlatna: null, druhy: uzly.map(u => u.druh), texty: uzly.map(u => u.text),
+			bodyVsech: [[], []], rodicVetve: p.strom ? Array.from(rozlozNoteMap(p.strom).rodicVetve) : [], stavPred: { ...p.stavPred },
+		};
+	}
 	if (!poznamka) return { otevrena: false };
 	const p = poznamka, v = p.vysledek;
 	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
 	for (const b of v ? v.body : []) { x0 = Math.min(x0, b.x - b.r); y0 = Math.min(y0, b.y - b.r); x1 = Math.max(x1, b.x + b.r); y1 = Math.max(y1, b.y + b.r); }
 	for (const o of v ? v.popisky : []) { x0 = Math.min(x0, o.x0); y0 = Math.min(y0, o.y0); x1 = Math.max(x1, o.x1); y1 = Math.max(y1, o.y1); }
 	return {
-		otevrena: true, cesta: p.cesta, uzel: p.uzel, uzlu: p.strom.uzly.length, vybranyUzel: p.vybranyUzel, z: v ? v.z : null, sPoz: p.sPoz, kOtevreni: p.kOtevreni,
+		otevrena: true, panelRustu: false, cesta: p.cesta, uzel: p.uzel, uzlu: p.strom.uzly.length, vybranyUzel: p.vybranyUzel, z: v ? v.z : null, sPoz: p.sPoz, kOtevreni: p.kOtevreni,
 		pozice: [Array.from(p.roz.x), Array.from(p.roz.y)], body: v ? v.body.map((b) => ({ ...b })) : [], popisky: v ? v.popisky.map((o) => ({ ...o })) : [], vynechano: v ? v.vynechano : 0,
 		obalPlatna: Number.isFinite(x0) ? [x0, y0, x1, y1] : null, druhy: p.strom.uzly.map((uzel) => uzel.druh), texty: p.strom.uzly.map((uzel) => uzel.text),
 		bodyVsech: [Array.from(p.bodX), Array.from(p.bodY)], rodicVetve: Array.from(p.roz.rodicVetve),
@@ -2050,10 +2293,14 @@ function kresliPopiskyVyberu(c: CanvasRenderingContext2D, uzly: Viditelny[]) {
 function uzelVHistorii(i: number): boolean { return !historie || i < pocet && historie.osa.poradi[i] < odhaleno(historie.osa, historie.cas); }
 function alfaHistorie(i: number): number { return historie ? alfaRealne(historie.osa, historie.narozeni, i, performance.now()) : 1; }
 // Ruční režim zůstává součástí diagnostiky přehrávání.
-function rucniHistorie() { if (!historie) return; historie.rucni = true; }
+function rucniHistorie() {
+	if (typeof panelRustu !== 'undefined' && panelRustu) panelRustu.letem = false;
+	if (historie) historie.rucni = true;
+}
 function prepniHistorii() {
  if (historie) { ukonciHistorii(); return; }
  if (typeof poznamka !== 'undefined' && poznamka) zavriPoznamku();
+ if (typeof panelRustu !== 'undefined' && panelRustu) zavriPanelRustu();
  const cerstvyVznik = volby.nactiVznik ? volby.nactiVznik() : zdrojovaData.vznik;
  if (!cerstvyVznik || !fitHotov) return;
  const ulozeny = stavPohledu(), zacatek = performance.now();
@@ -2191,8 +2438,9 @@ function snimek(cas: number) {
  }
 	// otevřená Note map nahrazuje vrstvu výběru: ztlumené okolí a strom poznámky
 	if (typeof poznamka !== 'undefined' && poznamka) kresliPoznamku();
-	else if (kresliVyber(cas)) dalsi = true;
+	else if ((typeof panelRustu === 'undefined' || !panelRustu) && kresliVyber(cas)) dalsi = true;
 	if (kresliTagy2d(cas)) dalsi = true;
+	if (typeof panelRustu !== 'undefined' && panelRustu) zvyrazniStromPanelu(ctx, panelRustu);
 	zmerSnimek(zacatekSnimku);
  posledniSnimekHistorieMs = performance.now() - zacatekSnimku;
 	if (dalsi) naplanujSnimek(); else smyckaBezi = false;
@@ -2684,10 +2932,13 @@ function napojOvladani() {
 				// otevřená Note map: klik vybírá jen její uzly (prázdno výběr uzlu zruší), ztlumený vault na klik nereaguje
 				if (poznamka) { vyberUzelPoznamky(zasahPoznamky(x, y)); posledniTap = { cas: 0, x: 0, y: 0, uzel: -1 }; }
 				else {
-				const dvojity = posledniTap.uzel >= 0 && posledniTap.cas > 0 && ted - posledniTap.cas < 350 && Math.hypot(x - posledniTap.x, y - posledniTap.y) < 24;
-				const i = zasah(x, y);
-				if (dvojity) { let_ = start.prerusenyLet!; if (let_) pozadujSnimek(); dvojitaAkce(posledniTap.uzel); posledniTap = { cas: 0, x: 0, y: 0, uzel: -1 }; }
-				else { if (i >= 0) letNa(i, true); else vyber(-1); posledniTap = { cas: ted, x, y, uzel: i }; }
+					const i = typeof panelRustu !== 'undefined' && panelRustu ? -1 : zasah(x, y);
+					if (typeof kresleneSloty !== 'undefined' && (kresleneSloty.size || kresleneStromy.size) && klikNaRostouciVetev(x, y, i)) posledniTap.cas = 0;
+					else if (typeof panelRustu === 'undefined' || !panelRustu) {
+						const dvojity = posledniTap.uzel >= 0 && posledniTap.cas > 0 && ted - posledniTap.cas < 350 && Math.hypot(x - posledniTap.x, y - posledniTap.y) < 24;
+						if (dvojity) { let_ = start.prerusenyLet!; if (let_) pozadujSnimek(); dvojitaAkce(posledniTap.uzel); posledniTap = { cas: 0, x: 0, y: 0, uzel: -1 }; }
+						else { if (i >= 0) letNa(i, true); else vyber(-1); posledniTap = { cas: ted, x, y, uzel: i }; }
+					}
 				}
 			}
 			start = null; sevreni = null; tazeni = false;
@@ -2732,7 +2983,7 @@ function napojOvladani() {
 	naslouchej(koren, 'focusout', () => { if (plochaPredKlavesnici) poZmeneViewportu(); });
 	// Escape jen z pohledu (plátno má tabindex, hledání je uvnitř kořene), ne z celého dokumentu
 	naslouchej(koren, 'keydown', (e) => {
-		if (e.key === 'Escape') { if (!prvek('panel-menu').hidden) { zavriMenuPanelu(); e.stopPropagation(); } else if (!prvek('vysledky').hidden) zavriVysledky(); else if (poznamka) navratDoVaultu(); else vyber(-1); }
+		if (e.key === 'Escape') { if (!prvek('panel-menu').hidden) { zavriMenuPanelu(); e.stopPropagation(); } else if (!prvek('vysledky').hidden) zavriVysledky(); else if (typeof panelRustu !== 'undefined' && panelRustu) zavriPanelRustu(); else if (poznamka) navratDoVaultu(); else vyber(-1); }
 	});
 }
 
@@ -2848,6 +3099,7 @@ function napojUI() {
 function nastavPohled(rezim: string, ulozit = true, centruj = true) {
  centruj &&= !(typeof historie !== 'undefined' && historie);
  // Note map patří kreslení, ve kterém se otevřela (C1: 2D i 3D): přepnutí pohledu ji zavře a vrátí pohled vaultu
+ if (typeof panelRustu !== 'undefined' && panelRustu && rezim === '3d') zavriPanelRustu();
  if (typeof poznamka !== 'undefined' && poznamka && (rezim === '3d') !== pohled3dAktivni) zavriPoznamku();
  zavriMenuPanelu();
 	const tri = rezim === '3d' && pohled3d && pohled3d.podporovano;
@@ -2905,6 +3157,7 @@ function nastavOstatni(zapnout: boolean) {
 // přestavba nad zdrojovaData ve stejné instanci (Ostatní soubory, nastavData): strom, rozložení, barvy, orientace;
 // výběr se dohledá podle cesty, pohled (posun, měřítko) a volby zůstávají
 function prestavStruktury() {
+ if (typeof panelRustu !== 'undefined' && panelRustu) zavriPanelRustu(false);
  if (typeof rostouciStromy !== 'undefined') { odhlasKlik(); uvolniStromy(); }
  ukonciHistorii();
  klicCelku = '';
@@ -3042,7 +3295,7 @@ function start(vstup: DataMapy) {
 			get hloubky() { return Array.from(hloubka); }, get typy() { return Array.from(typ); }, get polomery() { const r = new Array<number>(pocet); for (let i = 0; i < pocet; i++) r[i] = Math.hypot(pxZakl[i], pyZakl[i]); return r; },
 			get cesty() { return cesta; }, get pozice() { return [Array.from(px), Array.from(py), Array.from(zet)]; }, prepinace: ladeniPrepinace, vyber, letNa, priblizK, pripraveno: true,
 			get rezim() { return pohled3dAktivni ? '3d' : '2d'; }, nastavPohled, get pohled3d() { return pohled3d ? pohled3d.ladeni : null; }, get podpora3d() { return pohled3d ? { podporovano: pohled3d.podporovano, duvod: pohled3d.duvodNepodpory } : null; },
-			get sbalene() { return [...sbalene]; }, get poznamka() { return ladeniPoznamky(); }, vyberUzelPoznamky, zasahPoznamky, barvaUzlu: (i: number) => barva[i], pravidloBarvyPoznamky: PRAVIDLO_BARVY_POZNAMKY,
+			get sbalene() { return [...sbalene]; }, get poznamka() { return ladeniPoznamky(); }, otevriPoznamku, pozadujStrom, vyberUzelPoznamky, zasahPoznamky, barvaUzlu: (i: number) => barva[i], pravidloBarvyPoznamky: PRAVIDLO_BARVY_POZNAMKY,
 			stavPohledu, obnovPohled, nastavVolby, kDetail, prahyRustu, omezK, cilLetu, referenceRustu, kotvaSbaleni, kProTlacitko, zneplatniStatiku,
 			get cilPonoru() { return cilPonoru; }, get cekaRust() { return [...rostouciStromy.values()].some(r => !r.hotovo); }, get kresleneStromy() { return [...kresleneStromy]; }, get kresleneSloty() { return Object.fromEntries(kresleneSloty); },
 			get bezDetailu() { return [...bezDetailu]; }, get kCelku() { return meritkoCelku; },
@@ -3099,6 +3352,7 @@ function nastavVazby(links: Vazba[]) {
 function destroy() {
 	if (zniceno) return;
 	zniceno = true;
+	if (typeof panelRustu !== 'undefined' && panelRustu) { panelRustu = null; volby.otevrenaPoznamka?.(null); }
 	if (typeof rostouciStromy !== 'undefined') { odhlasKlik(); uvolniStromy(); }
 	for (const p of posluchace) p.cil.removeEventListener(p.typ, p.fn, p.volby);
 	posluchace.length = 0;
