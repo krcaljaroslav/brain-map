@@ -286,3 +286,19 @@
 .mozek-koren .panel.s-notemap.sbalena .panel-karta { order: 2; flex: 0 0 auto; }
 .mozek-koren .panel.s-notemap.sbalena .panel-hlava .tlacitko-ikona { order: 3; flex: 0 0 auto; }
 .mozek-koren .panel.s-notemap.sbalena .panel-cesta, .mozek-koren .panel.s-notemap.sbalena .panel-akce, .mozek-koren .panel.s-notemap.sbalena .notemap-ovladani { display: none; }
+
+.mozek-koren .notemap-casti {
+	position: absolute; z-index: 3; top: 4px; left: 50%; transform: translateX(-50%);
+	display: flex; padding: 2px; border-radius: 12px; background: var(--mozek-sklo);
+}
+.mozek-koren .notemap-casti .tlacitko { min-height: var(--mozek-tap); }
+.mozek-koren .notemap-casti [aria-pressed="true"] { border-color: var(--mozek-akcent); color: var(--mozek-akcent); }
+.mozek-koren[data-cast-telefonu] .lista,
+.mozek-koren[data-cast-telefonu="text"] .mozek-platno { visibility: hidden; }
+
+@container (max-width: 700px) and (max-height: 330px) {
+	.mozek-koren:not(.pohled-3d) .panel.s-notemap { max-height: 32cqh; }
+	.mozek-koren:not(.pohled-3d) .panel.s-notemap:not(.sbalena) { overflow-y: auto; }
+	/* V rolovací kartě zůstane seznam odkazů dosažitelný pod počítadly. */
+	.mozek-koren:not(.pohled-3d) .panel.s-notemap:not(.sbalena) .mozek-panel-menu { position: static; max-height: none; }
+}

@@ -33,7 +33,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #060913; col
 /* Note map (B4): text otevřené poznámky jen ke čtení vlevo nad mapou, pod lištou a nad panelem výběru jádra (--obal-text-dole
    počítá obal z jeho výšky); na úzkém displeji přes celou šířku nahoře. Záběr Note map jádro počítá z plochy vedle panelu, na úzkém
    displeji pod ním (zakrytoNoteMap ve vstup.ts); tam obal omezí výšku panelu (--obal-text-max), aby pás pro záběr měl aspoň čtvrtinu
-   výšky; když by pás při 80 px panelu neměl ani 48 px (nebo nevznikl), panel ustoupí až na 36 px (min-height bere --obal-text-max). Přepínač Text / Map / Split pro telefon je C3. */
+   výšky; když by pás při 80 px panelu neměl ani 48 px (nebo nevznikl), panel ustoupí až na 36 px (min-height bere --obal-text-max). */
 .obal-text {
 	position: fixed; z-index: 4; box-sizing: border-box; overflow: auto; overscroll-behavior: contain;
 	left: calc(env(safe-area-inset-left) + 12px); top: calc(env(safe-area-inset-top) + 60px); bottom: calc(env(safe-area-inset-bottom) + var(--obal-text-dole, 12px));
@@ -89,6 +89,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #060913; col
 .obal-text-carka { position: absolute; left: 0; width: 3px; border-radius: 2px; background: #4df3ff; pointer-events: none; }
 .obal-text-carka[hidden] { display: none; }
 @media (max-width: 700px) { .obal-text { right: calc(env(safe-area-inset-right) + 12px); width: auto; bottom: auto; max-height: var(--obal-text-max, 36vh); min-height: min(80px, var(--obal-text-max, 80px)); } }
+.obal-text[data-cast-telefonu="map"] { display: none; }
+.obal-text[data-cast-telefonu="text"] {
+	right: calc(env(safe-area-inset-right) + 12px); bottom: calc(env(safe-area-inset-bottom) + var(--obal-text-dole, 12px));
+	width: auto; min-height: 0; max-height: none;
+}
 </style>
 <script defer src="__ZAKLAD__mozek.js"></script>
 </head>

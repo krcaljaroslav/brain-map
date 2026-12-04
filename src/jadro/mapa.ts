@@ -25,6 +25,8 @@ import type { StromPoznamky, UzelPoznamky } from './poznamka/strom.ts';
 /** Registrace posluchače DOM; plugin předá registerDomEvent, bez ní jádro volá addEventListener. destroy() posluchače odebere vždy. */
 export type RegistracePosluchace = (cil: EventTarget, typ: string, posluchac: EventListener, volby?: AddEventListenerOptions) => void;
 
+export type CastTelefonu = 'text' | 'map' | 'split';
+
 /**
  * Volby a hostitel instance. `hodnoty` jsou volby při vzniku pod klíči webu: mozek.paleta ('0'-'2'), mozek.sbalene (JSON pole cest),
  * mozek.zavislosti ('0'/'25'/'50'/'75'/'100'), mozek.hloubka ('1'/'0', výchozí zapnuto), mozek.pohled ('2d'/'3d'), mozek.krouzeni ('1'/'0'),
@@ -43,6 +45,8 @@ export interface VolbyMapy {
 	uloz?(klic: string, hodnota: string): void;
 	zapomen?(klic: string): void;
 	jeTelefon?(): boolean;
+	/** Hostitel ukáže svůj text v části Text nebo Split. Null vrací běžné rozložení hostitele. */
+	castTelefonu?(cast: CastTelefonu | null): void;
 	registruj?: RegistracePosluchace;
 	/** Texty v mapě (B2i); chybějící klíč má výchozí anglický text (vychoziTextyMapy). */
 	texty?: Partial<TextyMapy>;
@@ -142,6 +146,8 @@ const TOLERANCE_PRAHU = 1.001; // rezerva pro zaokrouhlení iterativního fitu C
 const PRAH_ROZESTUPU = 6;      // px na obrazovce: podstrom se rozkreslí po bodech, až když se potomci takhle rozestoupí
 const MAX_DPR = 2;
 const MAX_POPISKU = 500;
+// Stejný práh má @media ve web/index.html a @container ve styles.css.
+const SIRKA_TELEFONU = 700;
 // mobilní gesta (B3): zoom dvěma prsty roste s poměrem vzdálenosti prstů umocněným na CITLIVOST_SEVRENI (web 1 = lineárně;
 // 0,6 dává při obvyklém roztažení 80 → 180 px 1,63× místo 2,25×, tedy zhruba
 // tři zoubky kolečka na PC (1,17× na zoubek, to zůstává). Dotyk začínající u svislého okraje obrazovky patří Obsidianu
@@ -241,6 +247,7 @@ let rezimObnovy = cekajiciPohled ? (cekajiciPohled.rezim ?? '2d') : null;
 const sprity = new Map<string, HTMLCanvasElement>();
 const ladeniPrepinace = { popisky: true, zavislostiKresli: true, ztlumeniPoznamky: true, vyhonky: true, vetve: true };
 const sirkyTextu = new Map<string, number>();
+const zalomeneNadpisy = new WeakMap<UzelPoznamky, {text: string; mez: number; radky: string[]; sirka: number}>();
 // body a normály jedné větve se počítají do stále stejných polí instance (sdílený dendrit vaultu a Note map, poznamka/kresleni2d.ts)
 const dendrit = vytvorBufferDendritu();
 // Note map (B3): otevřená poznámka nad ztlumeným vaultem; null = zavřená. sPoz = světové jednotky vaultu na jednotku rozložení,
@@ -323,8 +330,11 @@ function nacti(klic: string): string | null { return hodnoty[klic] ?? null; }
 // Telefon řekne hostitel (plugin: Platform.isPhone); bez něj heuristika webu: dotyk a kratší strana obrazovky pod 600 CSS px.
 function jeTelefon() {
 	if (volby.jeTelefon) return Boolean(volby.jeTelefon());
-	const dotyk = typeof okno.matchMedia === 'function' && okno.matchMedia('(pointer: coarse)').matches;
+	const dotyk = typeof okno !== 'undefined' && typeof okno.matchMedia === 'function' && okno.matchMedia('(pointer: coarse)').matches;
 	return dotyk && Math.min(okno.screen.width, okno.screen.height) < 600;
+}
+function uzkaPlochaTelefonu() {
+	return sirka <= SIRKA_TELEFONU && jeTelefon();
 }
 
 // --- sprity záře (předrenderované, kreslí se aditivně; tvrdé mají 4 úrovně rozostření podle hloubky z) ---
@@ -880,6 +890,7 @@ function zmenVelikost() {
 	if (pozastaveno) return;   // list skrytý podle hostitele: rozměr se převezme až při zviditelnění (nastavViditelnost)
 	if (novyDpr === dpr && novaSirka === sirka && novaVyska === vyska) return;   // ResizeObserver hlásí i stejný rozměr; nastavení width by smazalo plátno
 	dpr = novyDpr; sirka = novaSirka; vyska = novaVyska; plochaPohledu = [sirka, vyska];
+	if (typeof panelRustu !== 'undefined' && panelRustu) rozmisteniTelefonu();
 	if (!plochaPredKlavesnici) zapamatujOkno();   // plocha bez klávesnice: k ní se měří pokles okna 
 	for (const c of [platno, statika, vrstvaHierarchie]) { c.width = Math.round(sirka * dpr); c.height = Math.round(vyska * dpr); }
 	zneplatniStatiku();
@@ -1166,6 +1177,26 @@ function vzdalenostUsecky2(x: number, y: number, ax: number, ay: number, bx: num
 	const t = Math.max(0, Math.min(1, ((x-ax)*dx + (y-ay)*dy) / (dx*dx + dy*dy || 1)));
 	return (x-ax-t*dx)**2 + (y-ay-t*dy)**2;
 }
+// Zalomení při 13 px přepočítáme jen při změně textu nebo šířky.
+function zalomNadpis(c: CanvasRenderingContext2D, uzel: UzelPoznamky, mez: number) {
+	const text = uzel.text, ulozeny = zalomeneNadpisy.get(uzel);
+	if (ulozeny && ulozeny.mez === mez && ulozeny.text === text) return ulozeny;
+	const radky: string[] = [];
+	let radek = '';
+	for (const znak of text) {
+		while (radek && c.measureText(radek + znak).width > mez) {
+			const mezera = radek.lastIndexOf(' ');
+			const konec = mezera < 0 ? radek.length : mezera + 1;
+			radky.push(radek.slice(0, konec));
+			radek = radek.slice(konec);
+		}
+		radek += znak;
+	}
+	radky.push(radek);
+	const zalomeni = {text, mez, radky, sirka: radky.reduce((max, r) => Math.max(max, c.measureText(r).width), 0)};
+	zalomeneNadpisy.set(uzel, zalomeni);
+	return zalomeni;
+}
 function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y: number, strom: StromPoznamky, roz: ReturnType<typeof rozlozRust>, dotaz?: DotazVetve | 'prunik') {
 	const prahy = prahyPlatna[u]!, v = pohled.k * prahy.jednotka;
 	const rust = hladce((v - prahy.vetveOd) / (prahy.vetvePlne - prahy.vetveOd));
@@ -1173,6 +1204,7 @@ function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y:
 	const n = pocetSlotu(kostra[u]!), kmene = Array.from({length:n}, (_,s) => kmenVyhonku(cesta[u], s, n, delkaKmene(v, prahy, 1)));
 	const barvy = barvyPoznamky(u);
 	let kresleno = false;
+	const telefon = !dotaz && uzkaPlochaTelefonu();
 	if (!dotaz) c.save();
 	for (const uzel of strom.uzly) {
 		const j = uzel.id, rodic = roz.rodice[j];
@@ -1202,15 +1234,32 @@ function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y:
 		const nadpis = uzel.druh === 'nadpis', veta = uzel.druh === 'veta';
 		const alfa = nadpis ? hladce((v-prahy.nadpisyOd)/(prahy.nadpisyPlne-prahy.nadpisyOd)) : Number(v >= (veta ? prahy.vety : prahy.odrazky));
 		if (!alfa || popiskyStromu.length >= rozpocetPopisku()) continue;
-		const velikost = nadpis ? 18 : veta ? 11.4 : 13.5;
+		let velikost = nadpis ? 18 : veta ? 11.4 : 13.5;
 		c.font = (nadpis ? '600 ' : '') + velikost + 'px system-ui, sans-serif';
-		const text = textPopisku(uzel), w = c.measureText(text).width;
+		const hlavniNaTelefonu = telefon && nadpis && roz.hloubka[j] === 1;
+		const text = hlavniNaTelefonu ? uzel.text : textPopisku(uzel);
+		let w = c.measureText(text).width;
+		let radky: string[] | undefined;
+		if (hlavniNaTelefonu && w > sirka - 8) {
+			do {
+				velikost = Math.max(13, Math.min(velikost - 1, Math.floor(velikost * (sirka - 8) / w)));
+				c.font = '600 ' + velikost + 'px system-ui, sans-serif';
+				w = c.measureText(text).width;
+			} while (w > sirka - 8 && velikost > 13);
+			if (w > sirka - 8) {
+				const zalomeni = zalomNadpis(c, uzel, sirka - 8);
+				radky = zalomeni.radky;
+				w = zalomeni.sirka;
+			}
+		}
 		const vlevo = Math.cos(roz.uhel[j]) < 0, x0 = vlevo ? bx-w-3 : bx+3, x1 = x0+w;
-		const y0 = by-velikost, y1 = by+2;
+		const krokRadku = velikost + 2;
+		const y0 = by-velikost, y1 = by+2 + (radky ? (radky.length - 1) * krokRadku : 0);
 		if (x1 < 0 || x0 > sirka || popiskyStromu.some(b => x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0)) continue;
 		popiskyStromu.push({x0,x1,y0,y1,u,j});
 		c.globalAlpha = alfa; c.fillStyle = barva; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-		c.fillText(text,x0,by);
+		if (radky) radky.forEach((radek, i) => c.fillText(radek, x0, by + i * krokRadku));
+		else c.fillText(text,x0,by);
 	}
 	if (!dotaz) c.restore();
 	return kresleno;
@@ -1990,10 +2039,49 @@ function zrusVyber() {
 	if (poznamka) zavriPoznamku();
 	vyber(-1);
 }
+// Přepínač spravuje pouze rozložení. Panel, načtený strom, gesto i kamera zůstávají ve stejné instanci.
+let listaCasti: HTMLElement | null = null;
+let castTelefonu: CastTelefonu | null = null;
+function nastavCastTelefonu(cast: CastTelefonu | null) {
+	if (cast === castTelefonu) return;
+	if (cast) {
+		if (!listaCasti) {
+			listaCasti = vytvorPrvek(dokument, 'div');
+			listaCasti.className = 'notemap-casti';
+			listaCasti.setAttribute('role', 'group');
+			listaCasti.setAttribute('aria-label', textyNoteMap.noteMap);
+			for (const [hodnota, nazev] of [['text', 'Text'], ['map', 'Map'], ['split', 'Split']] as const) {
+				const b = vytvorPrvek(dokument, 'button');
+				b.className = 'tlacitko';
+				b.type = 'button';
+				b.textContent = nazev;
+				b.dataset.cast = hodnota;
+				naslouchej(b, 'click', () => nastavCastTelefonu(hodnota));
+				listaCasti.append(b);
+			}
+		}
+		if (!castTelefonu) koren.append(listaCasti);
+		koren.dataset.castTelefonu = cast;
+		for (const el of Array.from(listaCasti.children)) {
+			const b = el as HTMLButtonElement;
+			b.setAttribute('aria-pressed', String(b.dataset.cast === cast));
+		}
+	} else {
+		delete koren.dataset.castTelefonu;
+		listaCasti?.remove();
+	}
+	castTelefonu = cast;
+	volby.castTelefonu?.(cast);
+}
+function rozmisteniTelefonu() {
+	if (volby.castTelefonu && panelRustu && uzkaPlochaTelefonu()) nastavCastTelefonu(castTelefonu ?? 'text');
+	else nastavCastTelefonu(null);
+}
 function zavriPanelRustu(obnovit = true) {
 	const panel = panelRustu;
 	if (!panel) return;
 	panelRustu = null;
+	nastavCastTelefonu(null);
 	odhlasKlik();
 	if (let_ && let_ === panel.letOtevreni) let_ = null;
 	volby.otevrenaPoznamka?.(null);
@@ -2015,6 +2103,7 @@ function uzelSlotu(strom: StromPoznamky, slot: number) {
 function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
 	if (u < 0 || typ[u] !== 1 || pozastaveno || (!volby.pozadujStrom && !volby.nactiStrom)) return;
 	if (panelRustu?.uzel === u) {
+		if (castTelefonu === 'map') nastavCastTelefonu('text');
 		panelRustu.slot = slot;
 		panelRustu.vetev = slot >= 0 && panelRustu.strom ? uzelSlotu(panelRustu.strom, slot) : vetev;
 		naplnPanel();
@@ -2038,6 +2127,7 @@ function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
 		vrstva: vytvorPrvek(dokument, 'canvas').getContext('2d')!,
 	};
 	panelRustu = panel;
+	rozmisteniTelefonu();
 	prvek('panel').classList.add('s-notemap');
 	naplnPanel();
 	volby.nacitaPoznamku?.(cesta[u]);
@@ -3352,7 +3442,7 @@ function nastavVazby(links: Vazba[]) {
 function destroy() {
 	if (zniceno) return;
 	zniceno = true;
-	if (typeof panelRustu !== 'undefined' && panelRustu) { panelRustu = null; volby.otevrenaPoznamka?.(null); }
+	if (typeof panelRustu !== 'undefined' && panelRustu) { panelRustu = null; nastavCastTelefonu(null); volby.otevrenaPoznamka?.(null); }
 	if (typeof rostouciStromy !== 'undefined') { odhlasKlik(); uvolniStromy(); }
 	for (const p of posluchace) p.cil.removeEventListener(p.typ, p.fn, p.volby);
 	posluchace.length = 0;

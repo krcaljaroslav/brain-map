@@ -1032,6 +1032,12 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 			otevri: (cesta) => okno.location.assign(odkazObsidian(volbaVaultu.jmeno(), cesta)),
 			upozorni: (zprava) => ukazStav(zprava, false, true),
 			textyNoteMap: texty.noteMap,
+			jeTelefon: () => jeTelefon(okno),
+			castTelefonu: cast => {
+				if (cast) panelTextu.prvek.dataset.castTelefonu = cast;
+				else delete panelTextu.prvek.dataset.castTelefonu;
+				odsadPanelTextu();
+			},
 			pozadujStrom: nacitani.pozadujStrom,
 			pripniStromy: nacitani.pripniStromy,
 			novaDataStromu: nacitani.nastavData,
@@ -1044,6 +1050,12 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 			// na úzké obrazovce přes celou šířku nahoře (záběr pod ním a nad panelem výběru jádra, který tam leží dole přes celou šířku)
 			zakrytoNoteMap: () => {
 				const panel = panelTextu.prvek.getBoundingClientRect(), plocha = kontejner.getBoundingClientRect();
+				const cast = panelTextu.prvek.dataset.castTelefonu;
+				if (cast === 'text' || cast === 'map') {
+					// I při čtení míří let na místo, kde se po přepnutí ukáže mapa.
+					const lista = kontejner.querySelector('.notemap-casti')?.getBoundingClientRect();
+					return { nahore: lista ? lista.bottom - plocha.top + MEZERA_PANELU : 0, dole: zakrytoDole(plocha) };
+				}
 				if (panelTextu.prvek.hidden || panel.width <= 0 || panel.height <= 0) return null;
 				if (!panelNahore(panel, plocha)) return { vlevo: panel.right - plocha.left + MEZERA_PANELU };
 				return { nahore: panel.bottom - plocha.top + MEZERA_PANELU, dole: zakrytoDole(plocha) };
