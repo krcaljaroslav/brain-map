@@ -60,6 +60,7 @@ export type JazykWebu = 'en' | 'cs';
  * Note map (B4) hlášky načtení souboru obsahu poznámky a levý panel s jejím textem.
  */
 export interface TextyObaluWebu {
+  otiskDat: string;
   titulek: string;
   nadpis: string;
   prehled: string;
@@ -84,6 +85,7 @@ export interface TextyObaluWebu {
 const OBAL_WEBU: Readonly<Record<JazykWebu, TextyObaluWebu>> = {
   en: {
     titulek: 'Brain Map - vault map',
+    otiskDat: 'Loaded data',
     nadpis: 'Brain Map',
     prehled: 'Overview',
     prehledPopis: 'Back to the overview',
@@ -105,6 +107,7 @@ const OBAL_WEBU: Readonly<Record<JazykWebu, TextyObaluWebu>> = {
   },
   cs: {
     titulek: 'Mozek - mapa vaultu',
+    otiskDat: 'Načtená data',
     nadpis: 'Mozek',
     prehled: 'Přehled',
     prehledPopis: 'Zpět na přehled',

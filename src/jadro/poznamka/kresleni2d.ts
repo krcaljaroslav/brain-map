@@ -21,16 +21,38 @@ export function odchylka(text: string, sul: string) {
 	return (hash32(text + '|' + sul) / 4294967295) * 2 - 1;
 }
 
+function ridiciBodOd(a: number, smer: number, delka: number) { return a + smer * delka * 0.38; }
+function ridiciBodDo(b: number, smer: number, delka: number) { return b - smer * delka * 0.3; }
+
+function amplitudaVlny(delka: number, sul: string) {
+	return delka * 0.05 * (1 + 0.4 * odchylka(sul, 'vlna'));
+}
+
+/** Meze v lokálních jednotkách. sin(πt) ≤ 4t(1-t), součet vah dvou vnitřních řídicích bodů je 3t(1-t). */
+export function rozsahDendritu(ax: number, ay: number, ua: number, bx: number, by: number, ub: number, sul: string) {
+	const d = Math.hypot(bx - ax, by - ay);
+	const rezerva = amplitudaVlny(d, sul) * 4 / 3;
+	const cx = ridiciBodOd(ax, Math.cos(ua), d), cy = ridiciBodOd(ay, Math.sin(ua), d);
+	const ex = ridiciBodDo(bx, Math.cos(ub), d), ey = ridiciBodDo(by, Math.sin(ub), d);
+	// Rozpůlení Béziera zpřesní obálku u konce téměř svislé větve (výřez může protínat jen popisek).
+	const mez = (a: number, b: number, c: number, e: number, vol: typeof Math.min) => {
+		const ac = (a+c)/2, ce = (c+e)/2, eb = (e+b)/2;
+		return vol(a, ac, (ac+ce)/2, (ce+eb)/2, eb, b);
+	};
+	return {x0: mez(ax,bx,cx-rezerva,ex-rezerva,Math.min), x1: mez(ax,bx,cx+rezerva,ex+rezerva,Math.max),
+		y0: mez(ay,by,cy-rezerva,ey-rezerva,Math.min), y1: mez(ay,by,cy+rezerva,ey+rezerva,Math.max)};
+}
+
 // Body a normály dendritu (bezierova křivka zvlněná po délce, viz kresliDendrit) do buf; vrací počet kusů, -1 = větev kratší
 // než 0,5 (nekreslí se). Sdílí 2D (kresliDendrit) a pásy Note map ve 3D (mozek3d.ts): tytéž parametry vlnění v obou pohledech.
 export function bodyDendritu(buf: BufferDendritu, ax: number, ay: number, uaVstup: number | null, bx: number, by: number, ub: number, sul: string) {
 	const delka = Math.hypot(bx - ax, by - ay);
 	if (delka < 0.5) return -1;
 	const ua = uaVstup === null ? Math.atan2(by - ay, bx - ax) : uaVstup;
-	const c1x = ax + Math.cos(ua) * delka * 0.38, c1y = ay + Math.sin(ua) * delka * 0.38;
-	const c2x = bx - Math.cos(ub) * delka * 0.3, c2y = by - Math.sin(ub) * delka * 0.3;
+	const c1x = ridiciBodOd(ax, Math.cos(ua), delka), c1y = ridiciBodOd(ay, Math.sin(ua), delka);
+	const c2x = ridiciBodDo(bx, Math.cos(ub), delka), c2y = ridiciBodDo(by, Math.sin(ub), delka);
 	const kusu = Math.min(buf.x.length - 1, Math.max(6, Math.round(delka / 14)));
-	const amplituda = delka * 0.05 * (1 + 0.4 * odchylka(sul, 'vlna'));
+	const amplituda = amplitudaVlny(delka, sul);
 	const vln = (1.5 + odchylka(sul, 'frekvence') * 0.5) * Math.PI * 2, faze = odchylka(sul, 'faze') * Math.PI;
 	const bodX = buf.x, bodY = buf.y, normX = buf.nx, normY = buf.ny;
 	for (let s = 0; s <= kusu; s++) {

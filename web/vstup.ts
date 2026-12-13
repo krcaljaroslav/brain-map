@@ -135,10 +135,26 @@ export function pripravData(vstup: unknown, varuj: (zprava: string) => void = ()
 	return data;
 }
 
-export async function nactiData(stahni: typeof fetch, adresa: string, varuj?: (zprava: string) => void): Promise<DataMapy> {
+interface OtiskDat { sha256: string; generated: string | null; generace: string | null }
+
+export async function nactiData(
+	stahni: typeof fetch, adresa: string, varuj?: (zprava: string) => void, ulozOtisk?: (otisk: OtiskDat) => void,
+): Promise<DataMapy> {
 	const odpoved = await stahni(adresa, { cache: 'no-store' });
 	if (!odpoved.ok) throw new ChybaHttp(odpoved.status);
-	return pripravData(await odpoved.json(), varuj);
+	if (!ulozOtisk) return pripravData(await odpoved.json(), varuj);
+	if (!globalThis.crypto?.subtle) throw new Error('SHA-256 requires HTTPS or a loopback origin');
+	const bajty = await odpoved.arrayBuffer();
+	const digest = await crypto.subtle.digest('SHA-256', bajty);
+	const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+	const vstup: unknown = JSON.parse(new TextDecoder().decode(bajty));
+	const generated = (vstup as { generated?: unknown } | null)?.generated;
+	ulozOtisk({
+		sha256,
+		generated: typeof generated === 'string' ? generated : null,
+		generace: obsahDat(vstup)?.generace ?? null,
+	});
+	return pripravData(vstup, varuj);
 }
 
 /** Důvod neúspěšného načtení v jazyce obalu. Co která odpověď znamená pro oprávnění, je věc nasazení, ne obalu. */
@@ -162,12 +178,16 @@ function obsahDat(data: unknown): { generace: string; soubory: unknown[] } | nul
 	return typeof generace === 'string' && BEZPECNE_ID.test(generace) && Array.isArray(soubory) && soubory.length === nodes.length ? { generace, soubory } : null;
 }
 
+function platnyNadpis(h: PoziceMD['headings'][number], radku: number) {
+	return h && Number.isInteger(h.line) && h.line >= 0 && h.line < radku && Number.isInteger(h.level)
+		&& h.level >= 1 && h.level <= 6 && typeof h.heading === 'string';
+}
 function platnySoubor(vstup: unknown): vstup is SouborObsahu {
 	if (!vstup || typeof vstup !== 'object') return false;
 	const { text, jenNadpisy, pozice } = vstup as Partial<SouborObsahu>;
 	const p = (pozice && typeof pozice === 'object' ? pozice : {}) as Partial<PoziceMD>;
 	return Array.isArray(text) && text.every((radek) => typeof radek === 'string') && typeof jenNadpisy === 'boolean'
-		&& Array.isArray(p.headings) && Array.isArray(p.listItems) && Array.isArray(p.sections) && Array.isArray(p.embeds);
+		&& Array.isArray(p.headings) && p.headings.every(h => platnyNadpis(h, text.length)) && Array.isArray(p.listItems) && Array.isArray(p.sections) && Array.isArray(p.embeds);
 }
 
 type Duvod = 'rust' | 'klik';
@@ -312,6 +332,16 @@ export function vytvorNacitaniStromu(data: unknown, adresaDat: string, stahni: t
 	}
 	nastavData(data);
 	return { pozadujStrom, nastavData,
+		*stromyVPameti() {
+			for (const {strom} of lru.values()) {
+				const i = uzelCesty.get(strom.cesta);
+				if (i !== undefined) yield [i, strom] as const;
+			}
+		},
+		textNadpisu(cesta: string, uzel: UzelPoznamky) {
+			const polozka = lru.get(klicPro(cesta) ?? '');
+			return polozka ? nadpisyPanelu(polozka.soubor).get(uzel.radekOd) ?? uzel.text : uzel.text;
+		},
 		pripniStromy(cesty: string[]) { pripnute = new Map(cesty.map((c,i) => [c,i])); },
 		pripniPanel(cesta: string | null) { cestaPanelu = cesta; },
 		nactiStrom: (cesta: string) => pozadujStrom(cesta, 'klik', new AbortController().signal),
@@ -837,6 +867,42 @@ export function usekVetve(strom: StromPoznamky, uzel: UzelPoznamky, pocetRadku: 
 	return [uzel.radekOd, konec];
 }
 
+// Mapa a panel čtou stejné exportované nadpisy a stejný rozbor Markdownu.
+// Čísla řádků zůstanou platná pro klik na větev i u chybně označeného plného souboru.
+const omezeneSoubory = new WeakMap<SouborObsahu, SouborObsahu>();
+function souborProNadpisy(zdroj: SouborObsahu) {
+	if (zdroj.jenNadpisy) return zdroj;
+	const ulozeny = omezeneSoubory.get(zdroj);
+	if (ulozeny) return ulozeny;
+	const text = new Array<string>(zdroj.text.length).fill('');
+	const headings = zdroj.pozice.headings.filter(h => platnyNadpis(h, text.length));
+	for (const h of headings) text[h.line] = '#'.repeat(h.level) + ' ' + h.heading;
+	const soubor = {...zdroj, jenNadpisy: true, text, pozice: {headings, listItems: [], sections: [], embeds: []}};
+	omezeneSoubory.set(zdroj, soubor);
+	return soubor;
+}
+
+function sekceNadpisuPanelu(soubor: SouborObsahu | null) {
+	const sekce = new Map<number, number>();
+	for (const s of soubor?.pozice.sections ?? []) if (s?.type === 'heading' && Number.isInteger(s.line) && Number.isInteger(s.endLine)) sekce.set(s.line, s.endLine);
+	return sekce;
+}
+
+const popiskySouboru = new WeakMap<SouborObsahu, Map<number, string>>();
+function nadpisyPanelu(zdroj: SouborObsahu) {
+	const soubor = souborProNadpisy(zdroj), ulozene = popiskySouboru.get(soubor);
+	if (ulozene) return ulozene;
+	const text = soubor.text, headings = soubor.pozice.headings;
+	const bloky = blokyMarkdownu(text, new Map(headings.map(h => [h.line, h.level])), sekceNadpisuPanelu(soubor));
+	const popisky = new Map<number, string>();
+	for (const [i, radek] of radkyPanelu(text, bloky)) {
+		let popisek = '';
+		for (let j = 0; j < radek.text.length; j++) if (!(radek.priznaky[j] & MD_SKRYTE)) popisek += radek.text[j];
+		popisky.set(i, popisek);
+	}
+	popiskySouboru.set(soubor, popisky);
+	return popisky;
+}
 /**
  * Levý panel s textem otevřené poznámky jen ke čtení (B4): neprázdné řádky souboru obsahu, každý jako jeden blok vykresleného
  * Markdownu (blokyMarkdownu, uzlyRadku - textové uzly, žádné HTML ze zdroje, ladeni2), vložení zástupně. Výběr uzlu v mapě zvýrazní jeho řádky (radekOd..vlastniDo), u věty jen její znakový rozsah (znakOd na radekOd až
@@ -901,6 +967,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu) {
 			panel.hidden = false;
 		},
 		ukaz(novyStrom: StromPoznamky, soubor: SouborObsahu | null): void {
+			if (novyStrom.jenNadpisy && soubor) soubor = souborProNadpisy(soubor);
 			nazev.textContent = novyStrom.uzly[0]?.text ?? '';
 			poznamka.hidden = !novyStrom.jenNadpisy;
 			strom = novyStrom; pocetRadku = soubor ? soubor.text.length : 0;
@@ -912,8 +979,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu) {
 				const nadpisy = new Map<number, number>();
 				for (const n of soubor ? soubor.pozice.headings : []) if (n && Number.isInteger(n.line) && Number.isInteger(n.level)) nadpisy.set(n.line, Math.min(6, Math.max(1, n.level)));
 				// rozsah sekce nadpisu: setext nadpis má podtržení na posledním řádku sekce (skryje se, ani doslova, ani jako čára)
-				const sekceNadpisu = new Map<number, number>();
-				for (const s of soubor ? soubor.pozice.sections : []) if (s && s.type === 'heading' && Number.isInteger(s.line) && Number.isInteger(s.endLine)) sekceNadpisu.set(s.line, s.endLine);
+				const sekceNadpisu = sekceNadpisuPanelu(soubor);
 				const zdroj = soubor ? soubor.text : [];
 				// typ a rozsah bloků nejvyšší úrovně ze sekcí generátoru (k3): code bez plotu na prvním řádku = odsazený kód, thematicBreak = čára
 				const blokyGeneratoru = new Map<number, 'kod' | 'cara'>();
@@ -1003,9 +1069,15 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 	dokument.title = texty.obal.titulek;
 
 	let mapa: InstanceMapy | null = null, casovacStavu = 0;
+	let otiskDat: OtiskDat | undefined;
 	const nepripraveno = { pripraveno: false };
 	// harnessy čtou vždy aktuální ladicí getter instance (po chybném startu a nových datech je to jiný objekt)
-	Object.defineProperty(okno, 'mozekLadeni', { configurable: true, get: () => (mapa ? mapa.ladeni : nepripraveno) });
+	Object.defineProperty(okno, 'mozekLadeni', { configurable: true, get: () => {
+		if (!mapa) return nepripraveno;
+		const ladeni = mapa.ladeni;
+		ladeni.otiskDat = otiskDat;
+		return ladeni;
+	} });
 
 	const ukazStav = (text: string, chyba: boolean, docasne = false) => {
 		okno.clearTimeout(casovacStavu);
@@ -1018,7 +1090,7 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 	ukazStav(texty.mapa.nacitam, false);
 	const varuj = (zprava: string) => okno.console.warn(zprava);
 	const adresaDat = new URL('data.json', adresaSkriptu).href;
-	nactiData(okno.fetch.bind(okno), adresaDat, varuj).then((data) => {
+	nactiData(okno.fetch.bind(okno), adresaDat, varuj, otisk => { otiskDat = otisk; }).then((data) => {
 		const volbaVaultu = vytvorVolbuVaultu(pamet, vychoziVault(data, jeTelefon(okno), varuj) ?? data.vault);
 		const nacitani = vytvorNacitaniStromu(data, adresaDat, okno.fetch.bind(okno), texty.obal);
 		const panelTextu = vytvorPanelTextu(dokument, texty.obal);
@@ -1039,6 +1111,8 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 				odsadPanelTextu();
 			},
 			pozadujStrom: nacitani.pozadujStrom,
+			stromyVPameti: nacitani.stromyVPameti,
+			textNadpisu: nacitani.textNadpisu,
 			pripniStromy: nacitani.pripniStromy,
 			novaDataStromu: nacitani.nastavData,
 			nacitaPoznamku: cesta => { nacitani.pripniPanel(cesta); panelTextu.nacita(cesta); odsadPanelTextu(); },
@@ -1064,7 +1138,7 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 			// na maximum panelu před zmenšením (ladeni2: vyšší panel textu na tabletu)
 			vybranUzelPoznamky: (uzel) => { odsadPanelTextu(); panelTextu.vyber(uzel); },
 		});
-		doplnObal(dokument, kontejner, texty, new URL('..', adresaSkriptu).href, volbaVaultu);
+		doplnObal(dokument, kontejner, texty, new URL('..', adresaSkriptu).href, volbaVaultu, otiskDat);
 		// panel textu leží vlevo nad mapou; spodek drží nad panelem výběru jádra (vlevo dole), jehož výška se mění s výběrem
 		const panelVyberu = kontejner.querySelector<HTMLElement>('.mozek-koren .panel');
 		// na úzké obrazovce leží panel textu přes celou šířku nahoře a záběr Note map dostane pás pod ním a nad panelem výběru jádra
@@ -1104,7 +1178,7 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
  * Prvky hostitele uvnitř DOM jádra: odkaz na přehled a nadpis na začátku lišty, pole se jménem vaultu na konci panelu Nastavení.
  * Mapa musí držet celou plochu stránky (parita rozložení s pluginem), proto obal nemá vlastní pruh nad ní.
  */
-function doplnObal(dokument: Document, kontejner: HTMLElement, texty: TextyWebu, adresaPrehledu: string, volba: VolbaVaultu): void {
+function doplnObal(dokument: Document, kontejner: HTMLElement, texty: TextyWebu, adresaPrehledu: string, volba: VolbaVaultu, otisk?: OtiskDat): void {
 	const lista = kontejner.querySelector('.mozek-koren .lista'), nastaveni = kontejner.querySelector('.mozek-koren .nastaveni');
 	if (lista) {
 		const prehled = dokument.createElement('a'), nadpis = dokument.createElement('h1');
@@ -1121,6 +1195,20 @@ function doplnObal(dokument: Document, kontejner: HTMLElement, texty: TextyWebu,
 		vstup.addEventListener('change', () => { vstup.value = volba.nastav(vstup.value); });
 		pole.append(texty.obal.jmenoVaultu, vstup, napoveda);
 		nastaveni.append(pole);
+		if (otisk) {
+			const prehled = dokument.createElement('div');
+			prehled.className = 'pole obal-otisk-dat';
+			prehled.append(texty.obal.otiskDat);
+			for (const [klic, hodnota] of Object.entries(otisk)) {
+				if (hodnota === null) continue;
+				const radek = dokument.createElement('span'), hodnotaPrvku = dokument.createElement('code');
+				hodnotaPrvku.dataset.otisk = klic;
+				hodnotaPrvku.textContent = hodnota;
+				radek.append(`${klic === 'sha256' ? 'SHA-256' : klic === 'generace' ? 'obsah.generace' : klic} `, hodnotaPrvku);
+				prehled.append(radek);
+			}
+			nastaveni.append(prehled);
+		}
 	}
 }
 
