@@ -7,7 +7,7 @@ import type { DataMapy } from '../src/adapter.ts';
 import { platneBezDetailu } from '../src/jadro/poznamka/rust.ts';
 import { jazykWebu, textyWebu, type TextyObaluWebu, type TextyWebu } from '../src/i18n.ts';
 import { vytvorMapu, type InstanceMapy } from '../src/jadro/mapa.ts';
-import { ikonaPrilohy, sestavStrom, type PoziceMD, type StromPoznamky, type UzelPoznamky } from '../src/jadro/poznamka/strom.ts';
+import { ikonaPrilohy, konecCile, konecObrazku, konecPopisu, sestavStrom, VLOZENI_WIKI, type PoziceMD, type StromPoznamky, type UzelPoznamky } from '../src/jadro/poznamka/strom.ts';
 
 const KLIC_VAULTU = 'mozek.vault';
 // Klíč dat, kterým nasazení může dodat výchozí jméno vaultu pro zařízení; export pluginu ani dnešní data ho nemají.
@@ -349,40 +349,6 @@ export function vytvorNacitaniStromu(data: unknown, adresaDat: string, stahni: t
 	};
 }
 
-const VLOZENI_WIKI = /!\[\[([^\]|#]*)(?:[#|][^\]]*)?\]\]/g;
-/** Index ']', který uzavírá '[' na indexu od (vnořené hranaté závorky se párují, '\' escapuje znak); -1 = neuzavřeno. */
-function konecPopisu(radek: string, od: number): number {
-	let hloubka = 0;
-	for (let i = od; i < radek.length; i++) {
-		if (radek[i] === '\\') i++;
-		else if (radek[i] === '[') hloubka++;
-		else if (radek[i] === ']' && --hloubka === 0) return i;
-	}
-	return -1;
-}
-/**
- * Index ')', který uzavírá cíl obrázku od '(' na indexu od: adresa v <lomených závorkách>, vyvážené kulaté závorky v adrese
- * (diagram(v2).png) a titulek v uvozovkách za mezerou (escapovaný znak v titulku ho neukončí); -1 = neuzavřeno (Markdown z toho
- * obrázek neudělá).
- */
-function konecCile(radek: string, od: number): number {
-	let i = od + 1;
-	while (radek[i] === ' ') i++;
-	if (radek[i] === '<') { const k = radek.indexOf('>', i); if (k < 0) return -1; i = k + 1; }
-	for (let hloubka = 1; i < radek.length; i++) {
-		const znak = radek[i];
-		if (znak === '\\') i++;
-		else if ((znak === '"' || znak === "'") && /\s/.test(radek[i - 1])) {
-			let k = i + 1;
-			while (k < radek.length && radek[k] !== znak) k += radek[k] === '\\' ? 2 : 1;
-			if (k >= radek.length) return -1;
-			i = k;
-		}
-		else if (znak === '(') hloubka++;
-		else if (znak === ')' && --hloubka === 0) return i;
-	}
-	return -1;
-}
 /** Náhrada úseku zdroje [od, po): vykreslí se predpona a za ní beze změny zdrojové znaky [vOd, vPo) (popis obrázku, cíl vložení). */
 interface Nahrada { od: number; po: number; predpona: string; vOd: number; vPo: number }
 /** Zástupný symbol vložení ve vykresleném textu: [od, do) bez mezery za ním. */
@@ -425,9 +391,7 @@ function vlozeniObrazku(text: string): Nahrada[] {
 	for (let start = text.indexOf('![', i); start >= 0; start = text.indexOf('![', i)) {
 		const zaPopisem = konecPopisu(text, start + 1);
 		if (zaPopisem < 0) break;
-		let konec = zaPopisem;
-		if (text[zaPopisem + 1] === '(') konec = konecCile(text, zaPopisem + 1);
-		else if (text[zaPopisem + 1] === '[') { const k = text.indexOf(']', zaPopisem + 2); if (k >= 0) konec = k; }
+		const konec = konecObrazku(text, zaPopisem);
 		if (konec < 0) { i = zaPopisem + 1; continue; }
 		const surovy = text.slice(start + 2, zaPopisem), popis = surovy.trim(), vOd = start + 2 + (surovy.length - surovy.trimStart().length);
 		nahrady.push({ od: start, po: konec + 1, predpona: popis ? '🖼 ' : '🖼', vOd, vPo: vOd + popis.length });
@@ -903,13 +867,92 @@ function nadpisyPanelu(zdroj: SouborObsahu) {
 	popiskySouboru.set(soubor, popisky);
 	return popisky;
 }
+/** Zásah znaku včetně skryté syntaxe; kurzor prohlížeče vrací nejbližší hranici, ne znak pod klikem. */
+function kliknutyZnak(dokument: Document, radek: HTMLElement, x: number, y: number): number | null {
+	const caret = dokument.caretPositionFromPoint?.(x, y);
+	const starsi = caret ? null : dokument.caretRangeFromPoint?.(x, y);
+	const uzel = caret?.offsetNode ?? starsi?.startContainer, offset = caret?.offset ?? starsi?.startOffset;
+	const rozsah = dokument.createRange();
+	type Vzdalenost = { dy: number; dx: number };
+	const porovnej = (a: Vzdalenost, b: Vzdalenost) => a.dy - b.dy || a.dx - b.dx;
+	const mereni: { nejblizsi?: { text: Text; i: number; vzdalenost: Vzdalenost } } = {};
+	const vzdalenostRozsahu = (text: Text, od: number, doZnaku: number) => {
+		rozsah.setStart(text, od);
+		rozsah.setEnd(text, doZnaku);
+		let nejblizsi: Vzdalenost | null = null;
+		for (const b of rozsah.getClientRects()) {
+			if (!b.height) continue;
+			const v = { dy: Math.max(b.top - y, y - b.bottom, 0), dx: Math.max(b.left - x, x - b.right, 0) };
+			if (!nejblizsi || porovnej(v, nejblizsi) < 0) nejblizsi = v;
+		}
+		return nejblizsi;
+	};
+	const zmer = (text: Text, i: number) => {
+		if (i < 0 || i >= text.length) return;
+		const vzdalenost = vzdalenostRozsahu(text, i, i + 1), nejblizsi = mereni.nejblizsi;
+		if (vzdalenost && (!nejblizsi || porovnej(vzdalenost, nejblizsi.vzdalenost) < 0)) mereni.nejblizsi = { text, i, vzdalenost };
+	};
+	if (uzel?.nodeType === 3 && offset !== undefined && radek.contains(uzel) && !uzel.parentElement?.closest('.md-skryte')) {
+		zmer(uzel as Text, offset);
+		zmer(uzel as Text, offset - 1);
+	}
+	// V prázdné části zalomeného řádku může prohlížeč vrátit hranici jiného řádku nebo samotný blok.
+	const kandidat = mereni.nejblizsi;
+	if (!kandidat || kandidat.vzdalenost.dy > 0) {
+		const texty = dokument.createTreeWalker(radek, NodeFilter.SHOW_TEXT);
+		let nejblizsi: { text: Text; vzdalenost: Vzdalenost } | null = null;
+		for (let n = texty.nextNode(); n; n = texty.nextNode()) {
+			if (n.parentElement?.closest('.md-skryte')) continue;
+			const text = n as Text, vzdalenost = vzdalenostRozsahu(text, 0, text.length);
+			if (vzdalenost && (!nejblizsi || porovnej(vzdalenost, nejblizsi.vzdalenost) < 0)) nejblizsi = { text, vzdalenost };
+		}
+		if (nejblizsi) {
+			const { text, vzdalenost } = nejblizsi;
+			// Obdélníky podrozsahu dávají dolní mez vzdálenosti. Nejbližší polovinu projdi první,
+			// aby ani jediný dlouhý textový uzel nevyžadoval měření každého znaku.
+			const hledej = (od: number, doZnaku: number, mez: Vzdalenost | null) => {
+				if (!mez || od >= doZnaku) return;
+				const pred = mereni.nejblizsi;
+				if (pred) {
+					const rozdil = porovnej(mez, pred.vzdalenost);
+					if (rozdil > 0 || (rozdil === 0 && (pred === kandidat || od >= pred.i))) return;
+				}
+				if (od + 1 === doZnaku) {
+					mereni.nejblizsi = { text, i: od, vzdalenost: mez };
+					return;
+				}
+				const pul = od + Math.floor((doZnaku - od) / 2);
+				const leva = vzdalenostRozsahu(text, od, pul), prava = vzdalenostRozsahu(text, pul, doZnaku);
+				if (leva && prava && porovnej(prava, leva) < 0) {
+					hledej(pul, doZnaku, prava);
+					hledej(od, pul, leva);
+				} else {
+					hledej(od, pul, leva);
+					hledej(pul, doZnaku, prava);
+				}
+			};
+			hledej(0, text.length, vzdalenost);
+		}
+	}
+	const zasah = mereni.nejblizsi;
+	if (!zasah) return null;
+	rozsah.setStart(radek, 0);
+	rozsah.setEnd(zasah.text, zasah.i);
+	return rozsah.toString().length;
+}
+function zdrojovyZnak(radek: RadekPanelu, i: number): number {
+	// Viditelný popis má přesnou inverzi. Symbol obrázku zastupuje začátek zápisu vložení.
+	const j = radek.mapa.findIndex((p, k) => p === i && !radek.skryte[k]);
+	if (j >= 0) return j;
+	return radek.skryte.findIndex(s => s !== null && s[0] <= i && i <= s[1]);
+}
 /**
  * Levý panel s textem otevřené poznámky jen ke čtení (B4): neprázdné řádky souboru obsahu, každý jako jeden blok vykresleného
  * Markdownu (blokyMarkdownu, uzlyRadku - textové uzly, žádné HTML ze zdroje, ladeni2), vložení zástupně. Výběr uzlu v mapě zvýrazní jeho řádky (radekOd..vlastniDo), u věty jen její znakový rozsah (znakOd na radekOd až
  * znakDo na radekDo, části řádku jako span přes textContent); svislá čárka vlevo ohraničí celý úsek větve (usekVetve, u věty jen
  * výšku věty) a panel odroluje tak, aby první řádek uzlu byl nahoře (ladeni1); zavření Note map panel skryje a zahodí text.
  */
-export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu) {
+export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu, vyberRadek?: (radek: number, znak: number) => void) {
 	const panel = dokument.createElement('aside'), nazev = dokument.createElement('h2'), poznamka = dokument.createElement('p'), telo = dokument.createElement('div');
 	panel.className = 'obal-text'; panel.hidden = true; panel.setAttribute('aria-label', texty.panelTextu);
 	nazev.className = 'obal-text-nazev';
@@ -921,6 +964,33 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu) {
 	carka.className = 'obal-text-carka'; carka.hidden = true; carka.setAttribute('aria-hidden', 'true');
 	let radky = new Map<number, HTMLElement>(), surove = new Map<number, string>(), rozbory = new Map<number, RadekPanelu>(), rozdelene: number[] = [];
 	let usek: [HTMLElement, HTMLElement] | null = null, strom: StromPoznamky | null = null, pocetRadku = 0;
+	if (vyberRadek) {
+		let stisk: { id: number; x: number; y: number; scroll: number } | null = null;
+		telo.addEventListener('pointerdown', e => {
+			stisk = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, scroll: panel.scrollTop } : null;
+		});
+		telo.addEventListener('pointermove', e => {
+			if (stisk?.id === e.pointerId && Math.hypot(e.clientX - stisk.x, e.clientY - stisk.y) > 5) stisk = null;
+		});
+		telo.addEventListener('pointercancel', () => { stisk = null; });
+		panel.addEventListener('scroll', () => { if (stisk && panel.scrollTop !== stisk.scroll) stisk = null; });
+		telo.addEventListener('click', e => {
+			const pred = stisk;
+			stisk = null;
+			if (!pred || pred.scroll !== panel.scrollTop || !strom || panel.hidden ||
+				Math.hypot(e.clientX - pred.x, e.clientY - pred.y) > 5 || dokument.getSelection()?.isCollapsed === false) return;
+			const prvek = (e.target as Element | null)?.closest('.radek');
+			if (!prvek || prvek.matches('.cara, .plot, .podtrzeni')) return;
+			for (const [r, radek] of radky) {
+				if (radek !== prvek) continue;
+				const rozbor = rozbory.get(r), i = kliknutyZnak(dokument, radek, e.clientX, e.clientY);
+				if (!rozbor || i === null || (rozbor.priznaky[i] & MD_SKRYTE)) return;
+				const znak = zdrojovyZnak(rozbor, i);
+				if (znak >= 0) vyberRadek(r, znak);
+				return;
+			}
+		});
+	}
 	const umistiCarku = () => {
 		if (!usek) { carka.hidden = true; return; }
 		// poloha z obdélníků (span věty je řádkový prvek, offsetTop by u zalomení nesedl); rozdíl k tělu nezávisí na rolování
@@ -1026,7 +1096,8 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu) {
 			telo.replaceChildren(...radky.values(), carka);
 			panel.hidden = false;
 		},
-		vyber(uzel: UzelPoznamky | null): void {
+		vyber(uzel: UzelPoznamky | null, rolovat = true): void {
+			const scroll = panel.scrollTop;
 			obnov();
 			for (const radek of radky.values()) radek.classList.remove('vybrany');
 			const rozsah = uzel && strom ? usekVetve(strom, uzel, pocetRadku) : null;
@@ -1049,7 +1120,8 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu) {
 			}
 			usek = prvni && posledni ? [prvni, posledni] : null;
 			umistiCarku();
-			if (!prvni) return;
+			if (!rolovat) panel.scrollTop = scroll;
+			if (!prvni || !rolovat) return;
 			// první řádek uzlu nahoru do viditelné oblasti (malé odsazení); na konci dokumentu panel dál nesroluje
 			const odsazeni = 8, horni = panel.getBoundingClientRect().top + panel.clientTop;
 			panel.scrollTop = Math.max(0, panel.scrollTop + prvni.getBoundingClientRect().top - horni - odsazeni);
@@ -1093,7 +1165,7 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 	nactiData(okno.fetch.bind(okno), adresaDat, varuj, otisk => { otiskDat = otisk; }).then((data) => {
 		const volbaVaultu = vytvorVolbuVaultu(pamet, vychoziVault(data, jeTelefon(okno), varuj) ?? data.vault);
 		const nacitani = vytvorNacitaniStromu(data, adresaDat, okno.fetch.bind(okno), texty.obal);
-		const panelTextu = vytvorPanelTextu(dokument, texty.obal);
+		const panelTextu = vytvorPanelTextu(dokument, texty.obal, (radek, znak) => mapa?.vyberRadek(radek, znak));
 		stav.hidden = true;
 		mapa = vytvorMapu(kontejner, data, {
 			hodnoty: pamet.volby(),
@@ -1122,30 +1194,44 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 			},
 			// záběr Note map vedle panelu textu: na šířce leží vlevo (záběr vpravo od něj, panel výběru je pod ním ve stejném sloupci),
 			// na úzké obrazovce přes celou šířku nahoře (záběr pod ním a nad panelem výběru jádra, který tam leží dole přes celou šířku)
-			zakrytoNoteMap: () => {
+			zakrytoNoteMap: vyberZTextu => {
 				const panel = panelTextu.prvek.getBoundingClientRect(), plocha = kontejner.getBoundingClientRect();
 				const cast = panelTextu.prvek.dataset.castTelefonu;
 				if (cast === 'text' || cast === 'map') {
 					// I při čtení míří let na místo, kde se po přepnutí ukáže mapa.
 					const lista = kontejner.querySelector('.notemap-casti')?.getBoundingClientRect();
-					return { nahore: lista ? lista.bottom - plocha.top + MEZERA_PANELU : 0, dole: zakrytoDole(plocha) };
+					return { nahore: lista ? lista.bottom - plocha.top + MEZERA_PANELU : 0, dole: vyberZTextu ? 0 : zakrytoDole(plocha) };
 				}
 				if (panelTextu.prvek.hidden || panel.width <= 0 || panel.height <= 0) return null;
-				if (!panelNahore(panel, plocha)) return { vlevo: panel.right - plocha.left + MEZERA_PANELU };
-				return { nahore: panel.bottom - plocha.top + MEZERA_PANELU, dole: zakrytoDole(plocha) };
+				if (!panelNahore(panel, plocha)) {
+					const vlevo = panel.right - plocha.left + MEZERA_PANELU;
+					return { vlevo };
+				}
+				return { nahore: panel.bottom - plocha.top + MEZERA_PANELU, dole: vyberZTextu ? 0 : zakrytoDole(plocha) };
+			},
+			kartaVyberuNoteMap: () => {
+				const karta = obdelnikKarty();
+				if (!karta) return null;
+				const plocha = kontejner.getBoundingClientRect();
+				return [karta.left - plocha.left - MEZERA_PANELU, karta.top - plocha.top - MEZERA_PANELU,
+					karta.right - plocha.left + MEZERA_PANELU, karta.bottom - plocha.top + MEZERA_PANELU];
 			},
 			// výška panelu textu napřed: jádro už kartu naplnilo (řádek s textem uzlu ji zvýší), jinak by rolování na uzel narazilo
 			// na maximum panelu před zmenšením (ladeni2: vyšší panel textu na tabletu)
-			vybranUzelPoznamky: (uzel) => { odsadPanelTextu(); panelTextu.vyber(uzel); },
+			vybranUzelPoznamky: (uzel, zdroj) => { odsadPanelTextu(); panelTextu.vyber(uzel, zdroj !== 'text'); },
 		});
 		doplnObal(dokument, kontejner, texty, new URL('..', adresaSkriptu).href, volbaVaultu, otiskDat);
 		// panel textu leží vlevo nad mapou; spodek drží nad panelem výběru jádra (vlevo dole), jehož výška se mění s výběrem
 		const panelVyberu = kontejner.querySelector<HTMLElement>('.mozek-koren .panel');
 		// na úzké obrazovce leží panel textu přes celou šířku nahoře a záběr Note map dostane pás pod ním a nad panelem výběru jádra
 		const panelNahore = (panel: DOMRect, plocha: DOMRect) => panel.width > plocha.width / 2;
+		const obdelnikKarty = () => {
+			const karta = panelVyberu && !panelVyberu.hidden ? panelVyberu.getBoundingClientRect() : null;
+			return karta && karta.height > 0 && karta.width > 0 ? karta : null;
+		};
 		const zakrytoDole = (plocha: DOMRect) => {
-			const vyber = panelVyberu && !panelVyberu.hidden ? panelVyberu.getBoundingClientRect() : null;
-			return vyber && vyber.height > 0 ? plocha.bottom - vyber.top + MEZERA_PANELU : 0;
+			const karta = obdelnikKarty();
+			return karta ? plocha.bottom - karta.top + MEZERA_PANELU : 0;
 		};
 		const odsadPanelTextu = () => {
 			const ram = panelVyberu && !panelVyberu.hidden ? panelVyberu.getBoundingClientRect() : null;

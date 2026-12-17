@@ -74,6 +74,22 @@ export interface Jadro3d {
  /** Note map ve 3D: z vykresleného snímku pro ovládání úrovní (mapa.ts aktualizujOvladaniPoznamky), ťuknutí na uzel Note map */
  zPoznamky?(z: number | null): void; vyberUzelPoznamky?(uzel: number): void;
 }
+export type ObdelnikPlatna = readonly [number, number, number, number];
+
+export function bodVObdelniku(x: number, y: number, [x0, y0, x1, y1]: ObdelnikPlatna): boolean {
+	return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+}
+
+export function cilMimoKartu(x: number, y: number, [x0, y0, x1, y1]: ObdelnikPlatna, karta: ObdelnikPlatna | null): [number, number] {
+	const bx = Math.min(x1, Math.max(x0, x)), by = Math.min(y1, Math.max(y0, y));
+	if (!karta || !bodVObdelniku(bx, by, karta)) return [bx, by];
+	// Pixel odstupu drží bod mimo kartu i po zaokrouhlení projekce.
+	const nad = Math.min(y1, karta[1] - 1), vpravo = Math.max(x0, karta[2] + 1);
+	if (nad >= y0 && (vpravo > x1 || (y - nad) ** 2 + (x - bx) ** 2 <= (vpravo - x) ** 2 + (y - by) ** 2)) return [bx, nad];
+	if (vpravo <= x1) return [vpravo, by];
+	return [bx, by];
+}
+
 export function vytvorPohled3d(jadro: unknown) { return modul3d().tovarna(jadro as Jadro3d); }
 export function rozlozZ2d(jadro: Jadro3d) { return modul3d().rozlozZ2d(jadro); }
 export function sestavGeometrii(jadro: Jadro3d, rozlozeni: Rozlozeni3d) { return modul3d().sestavGeometrii(jadro, rozlozeni); }
@@ -454,6 +470,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 	let cekajiciKamera: Kamera3d | null = null;
 	let kam = [0, 0, 1], cil = [0, 0, 0], nahoru = [0, 1, 0], dZakladni = 1;
 	let mv: Float32Array, mvp: Float32Array, proj: Float32Array, meritkoCss = 1;
+	let klidVyberu = false;
 	let let_: Let3d = null!, posledniVstup = 0, kotvaKrouzeni: { r: number; theta: number; phi: number } = null!, casKrouzeni = 0, casovacKlidu: number | null = null, krouzeniZapnute = true;
 	let smyckaBezi = false, posledniCas = 0, spinave = true, posledniKlicVyberu = '', snimku = 0, posledniSnimekMs = 0;
 	// LOD: konec JS posledního snímku, čas žádosti o čekající snímek a začátek vstupu (první sloučená událost gesta), který si ho vyžádal
@@ -842,6 +859,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		kam = add(cil, nasob(jednotkovy(oko), d));
 	}
 	function vstup() {
+		klidVyberu = false;
 		posledniVstup = okno.performance.now();
 		kotvaKrouzeni = null!;
 		let_ = null!;   // přerušený přelet nechá kameru tam, kde je
@@ -963,7 +981,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 	function krokKrouzeni(cas: number, dt: number) {
 		const klid = cas - posledniVstup;
 		if (j.historie) { kotvaKrouzeni = null!; return false; }
-		if (!krouzeniZapnute || klid <= KROUZENI.prodlevaMs) return false;
+		if (klidVyberu || !krouzeniZapnute || klid <= KROUZENI.prodlevaMs) return false;
 		const nabeh = Math.min(1, (klid - KROUZENI.prodlevaMs) / KROUZENI.nabehMs);
 		if (!kotvaKrouzeni) { kotvaKrouzeni = sfericke(sub(kam, cil)); casKrouzeni = 0; }
 		casKrouzeni += dt * nabeh;
@@ -1690,6 +1708,40 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		const c = sub(A, add(nasob(bok, qx * d), nasob(up, qy * d)));
 		zacniLetNm({ kam: add(c, nasob(dir, d)), cil: c, nahoru: up }, A, false, null);
 	}
+	// Posuň kameru ve stejné orientaci. Měřítko bodu určuje vzdálenost kamery, polohu jeho skutečná hloubka.
+	function ukazUzelPoznamky(u: number, plocha: ObdelnikPlatna, plochaCile: () => ObdelnikPlatna, karta: ObdelnikPlatna | null = null) {
+		const p = nm;
+		if (!p || p.navrat || !rozlozeni) return;
+		if (!Number.isInteger(u) || u < 0 || u >= p.strom.uzly.length) return;
+		klidVyberu = true;
+		kotvaKrouzeni = null!;
+		const z = zNm(), prahy = prahyZoomu(), d = vzdalenost(), A = svetNm(u);
+		const kamera = { kam, cil, nahoru }, { f, bok, up } = bazeKamery(kamera);
+		const rel = sub(A, kam), h = skalar(rel, f), s = skalar(rel, bok), t = skalar(rel, up);
+		const x = sirka / 2 + s * meritkoCss / h, y = vyska / 2 - t * meritkoCss / h;
+		const vZaberu = h > Math.max(1e-3 * p.s, d * 0.01) && h < d + p.dosah * p.s * 2;
+		const kresliSe = viditelneUzlyNoteMap(p.strom, p.roz, z)[u];
+		if (vZaberu && kresliSe && bodVObdelniku(x, y, plocha) && (!karta || !bodVObdelniku(x, y, karta))) {
+			letNm = null; // let by viditelný bod odvezl
+			let_ = null!;
+			return;
+		}
+
+		const zCile = p.strom.uzly[u].druh === 'veta' && !kresliSe ? Math.max(z, prahy.text * (1 + 1e-9)) : z;
+		const dCile = zCile === z ? d : p.dOtevreni * prahy.otevreni / zCile;
+		const hPoZoomu = h + dCile - d;
+		const bezpecnaHloubka = hPoZoomu > Math.max(1e-3 * p.s, dCile * NOTE_MAP_3D.minHloubkaKotvy) &&
+			hPoZoomu < dCile + p.dosah * p.s * 2;
+		const ramCile = plochaCile(), [leva, horni, prava, dolni] = ramCile;
+		const hCile = bezpecnaHloubka ? hPoZoomu : dCile;
+		const [xCile, yCile] = cilMimoKartu(
+			bezpecnaHloubka ? sirka / 2 + s * meritkoCss / hCile : (leva + prava) / 2,
+			bezpecnaHloubka ? vyska / 2 - t * meritkoCss / hCile : (horni + dolni) / 2, ramCile, karta);
+		const odOsovehoBodu = add(nasob(bok, -(xCile - sirka / 2) * hCile / meritkoCss),
+			nasob(up, (yCile - vyska / 2) * hCile / meritkoCss));
+		const c = add(bezpecnaHloubka ? add(cil, add(nasob(bok, s), nasob(up, t))) : A, odOsovehoBodu);
+		zacniLetNm({ kam: sub(c, nasob(f, dCile)), cil: c, nahoru: up }, A, false, null);
+	}
 	// Esc a Back to vault: let zpět na kameru z doby otevření s kotvou ve vybraném uzlu Note map (jinak v cíli kamery uprostřed
 	// plátna), takže sledovaný uzel nejede za bodem poznámky mimo plátno; poTe(true) po doletu, poTe(false) při přerušení
 	function navratPoznamky(kamera: unknown, poTe: (dokonceno: boolean) => void) {
@@ -1705,6 +1757,8 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		uvolniBufferyNm();
 		const posun = nm.posun;
 		nm = null; letNm = null;
+		klidVyberu = false;
+		naplanujKlid();
 		const k0 = platnaKamera3d(kamera), k = k0 ? posunKamery(k0, posun) : null;   // kamera z doby otevření posunutá s poznámkou (otočení)
 		if (k && rozlozeni) { kam = k.kam; cil = k.cil; nahoru = k.nahoru; let_ = null!; kotvaKrouzeni = null!; }
 		spinave = true;
@@ -1858,7 +1912,7 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		get podporovano() { return podporovano; }, get duvodNepodpory() { return duvodNepodpory; }, get aktivni() { return aktivni; },
 		jeCelek: () => !!rozlozeni && vzdalenost() >= dZakladni * 0.99, detailZmeniZaber,
 		// Note map ve 3D (C1)
-		otevriPoznamku: otevriPoznamku3d, ponorPoznamky, navratPoznamky, zavriPoznamku: zavriPoznamku3d, nastavStromPoznamky: nastavStromPoznamky3d,
+		otevriPoznamku: otevriPoznamku3d, ponorPoznamky, ukazUzelPoznamky, navratPoznamky, zavriPoznamku: zavriPoznamku3d, nastavStromPoznamky: nastavStromPoznamky3d,
 		vyberUzelPoznamky(u: number) { if (nm) { nm.vybrany = u >= 0 && u < nm.strom.uzly.length ? u : -1; pozadujSnimek(); } },
 		obnovUzelPoznamky(u: number) { if (nm) nm.uzel = u; },
 		get poznamkaOtevrena() { return nm !== null; },

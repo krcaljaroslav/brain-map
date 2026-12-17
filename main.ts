@@ -2,7 +2,7 @@ import { diagnostikaVzniku } from './src/jadro/historie.ts';
 import { getAllTags, apiVersion, Notice, Platform, Plugin, TFile, normalizePath } from 'obsidian';
 import { hlavniUroven } from './src/jadro/poznamka/rust.ts';
 import { postavMapu, type DataMapy } from './src/adapter.ts';
-import { sestavDiagnostiku, ZaznamGeometrie, type ExportGeometrie } from './src/diagnostika.ts';
+import { SEZNAM_PARITY, SOUBOR_PARITY, sestavExportPozic, sestavDiagnostiku, ZaznamGeometrie, type ExportGeometrie } from './src/diagnostika.ts';
 import { MozekPohled, TYP_POHLEDU } from './src/pohled.ts';
 import { hodnotyMapy, KLIC_MAPY, MozekNastaveniTab, nactiNastaveni, vychoziNastaveni, zahodNeexistujiciSbalene, zapisZMapy, type NastaveniMozku } from './src/settings.ts';
 import { t } from './src/i18n.ts';
@@ -60,7 +60,7 @@ export default class MozekMapaPlugin extends Plugin {
       id: 'export-diagnostiky',
       name: t('prikazExport'),
       callback: () => {
-        void this.exportujDiagnostiku().catch((chyba: unknown) => new Notice(`${t('exportSelhal')}: ${String(chyba)}`));
+        void this.spustExportDiagnostiky().catch((chyba: unknown) => new Notice(`${t('exportSelhal')}: ${String(chyba)}`));
       },
     });
     this.addSettingTab(new MozekNastaveniTab(this.app, this));
@@ -175,6 +175,22 @@ export default class MozekMapaPlugin extends Plugin {
     const list = existujici ?? workspace.getLeaf('tab');
     if (!existujici) await list.setViewState({ type: TYP_POHLEDU, active: true });
     await workspace.revealLeaf(list);
+  }
+
+  private async spustExportDiagnostiky(): Promise<void> {
+    const slozkaPluginu = this.manifest.dir;
+    if (!slozkaPluginu) throw new Error(t('manifestDirChybi'));
+    const { adapter } = this.app.vault;
+    const seznam = normalizePath(`${slozkaPluginu}/${SEZNAM_PARITY}`);
+    if (!await adapter.exists(seznam)) {
+      await this.exportujDiagnostiku();
+      return;
+    }
+    const cesta = normalizePath(`${slozkaPluginu}/${SOUBOR_PARITY}`);
+    const vstup: unknown = JSON.parse(await adapter.read(seznam));
+    const exportPozic = await sestavExportPozic(this.app, vstup);
+    await adapter.write(cesta, JSON.stringify(exportPozic));
+    new Notice(`${t('paritaZapsana')} ${cesta}`);
   }
 
   /**

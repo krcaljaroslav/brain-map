@@ -15,10 +15,10 @@ import { vytvorPrvek } from '../dom-prvky.ts';
 // Data dává adaptér vaultu ve formátu data.json webu (jen cesty a vazby, žádný text poznámek).
 import { setCssStyles } from '../css-styly.ts';
 import type { DataMapy, Vazba, Uzel } from '../adapter.ts';
-import { vytvorPohled3d, platnaKamera3d, type Kamera3d } from './mozek3d.ts';
+import { vytvorPohled3d, platnaKamera3d, bodVObdelniku, cilMimoKartu, type Kamera3d, type ObdelnikPlatna } from './mozek3d.ts';
 import { postavDom } from './mapa-dom.ts';
 import { vychoziTextyMapy, vychoziTextyHistorie, vychoziTextyNoteMap, type TextyHistorie, type TextyMapy, type TextyNoteMap } from './texty-mapy.ts';
-import { bodyDendritu, rozsahDendritu, kresliDendrit, vytvorBufferDendritu, kresliNoteMapu, textPopisku, zasahNoteMap, prahyZoomu, type VysledekNoteMap } from './poznamka/kresleni2d.ts';
+import { bodyDendritu, rozsahDendritu, kresliDendrit, vytvorBufferDendritu, kresliNoteMapu, textPopisku, zasahNoteMap, prahyZoomu, viditelneUzlyNoteMap, type VysledekNoteMap } from './poznamka/kresleni2d.ts';
 import { rozlozRust, rozlozNoteMap, type RozlozeniNoteMap } from './poznamka/rozlozeni.ts';
 import type { StromPoznamky, UzelPoznamky } from './poznamka/strom.ts';
 
@@ -64,7 +64,7 @@ export interface VolbyMapy {
 	pripniStromy?(cesty: string[]): void;
 	novaDataStromu?(data: DataMapy): boolean;
 	/** Uzel Note map vybraný v mapě (klik), null = výběr zrušen; hostitel podle něj posune editor. */
-	vybranUzelPoznamky?(uzel: UzelPoznamky | null): void;
+	vybranUzelPoznamky?(uzel: UzelPoznamky | null, zdroj?: 'text'): void;
 	/** Hostitel ukáže panel i během prvního požadavku na obsah. */
 	nacitaPoznamku?(cesta: string): void;
 	/** Note map otevřená nebo přestavěná (její strom), nebo zavřená (null); hostitel podle ní ukáže nebo skryje text poznámky. */
@@ -73,7 +73,10 @@ export interface VolbyMapy {
 	 * Okraje plátna v CSS px, které při otevřené Note map zakrývá hostitel (panel s textem poznámky). Volá se při otevření hned po
 	 * otevrenaPoznamka; záběr Note map se počítá ze zbytku plochy. Bez volby nebo null = celá plocha.
 	 */
-	zakrytoNoteMap?(): { vlevo?: number; nahore?: number; vpravo?: number; dole?: number } | null;
+	/** Příznak výběru z textu umožní hostiteli pro tento let upravit okraje záběru. */
+	zakrytoNoteMap?(vyberZTextu?: boolean): { vlevo?: number; nahore?: number; vpravo?: number; dole?: number } | null;
+	/** Obdélník zakrytý kartou v CSS px vzhledem k plátnu, včetně odstupu. */
+	kartaVyberuNoteMap?(): ObdelnikPlatna | null;
 }
 
 /**
@@ -114,8 +117,10 @@ export interface InstanceMapy {
 	zavriPoznamku(): void;
 	/** Živá přestavba otevřené Note map po změně poznámky; strom jiné poznámky se ignoruje. */
 	nastavStromPoznamky(strom: StromPoznamky): void;
-	/** Vybere nejhlubší uzel Note map, jehož vlastní text leží na řádku (kurzor editoru); hostiteli se nehlásí. */
-	vyberRadek(radek: number): void;
+	/** Vybere uzel podle zdrojového řádku a nepovinného sloupce (obojí od nuly).
+	 * Nad 2D panelem i při zadání sloupce v samostatné Note map hlásí výběr z textu a podle potřeby posune pohled.
+	 * Samostatná Note map bez sloupce zachovává tichý výběr řádku. */
+	vyberRadek(radek: number, znak?: number): void;
 }
 
 interface Posluchac { cil: EventTarget; typ: string; fn: EventListener; volby?: AddEventListenerOptions }
@@ -280,6 +285,7 @@ interface PanelRustu {
 	stavPred: StavPohledu;
 	letem: boolean;
 	letOtevreni?: Let2d;
+	letKVetvi?: Let2d;
 	cilPred: number;
 	roz?: ReturnType<typeof rozlozRust>;
 	vrstva: CanvasRenderingContext2D;
@@ -994,6 +1000,14 @@ function zvyrazniStromPanelu(c: CanvasRenderingContext2D, panel: PanelRustu) {
 	const [x, y] = naObrazovku(px[u], py[u], meritkoZ(u));
 	c.drawImage(panel.vrstva.canvas, 0, 0, sirka, vyska);
 	if (kotvaSbaleni(u) === u) kresliZari(c, x, y, polomerBodu(u) * meritkoZ(u) * 2.6, barvaRgb[u], barva[u], true, 1);
+	const uzel = panel.strom?.uzly[panel.vetev], roz = rostouciStromy.get(u)?.roz;
+	if (uzel && roz?.hloubka[uzel.id] && kresleneStromy.has(u)) {
+		const bod = polohaVetvePanelu(u, uzel, roz, prahyPlatna[u]!, pohled.k);
+		if (bod) {
+			c.strokeStyle = '#ffffff'; c.lineWidth = 2;
+			c.beginPath(); c.arc(bod.x, bod.y, 5.5, 0, Math.PI * 2); c.stroke();
+		}
+	}
 	c.globalAlpha = 1;
 	c.restore();
 }
@@ -1330,6 +1344,20 @@ function zalomNadpis(c: CanvasRenderingContext2D, uzel: UzelPoznamky, text: stri
 	zalomeneNadpisy.set(uzel, zalomeni);
 	return zalomeni;
 }
+function meritkoVetve(v: number, kmen: {dx: number; dy: number}, rust: number) {
+	return rust * (DOSAH_VETVI * v - Math.hypot(kmen.dx, kmen.dy));
+}
+function polohaVetvePanelu(u: number, uzel: UzelPoznamky, roz: ReturnType<typeof rozlozRust>, prahy: ReturnType<typeof prahyRustu>, k: number) {
+	const [x, y] = naObrazovku(px[u], py[u], meritkoZ(u));
+	if (!roz.hloubka[uzel.id]) return { x, y, dx: 0, dy: 0 };
+	const v = k * prahy.jednotka;
+	if (v <= prahy.vetveOd || (uzel.druh === 'veta' && v < prahy.vety)) return null;
+	const n = pocetSlotu(kostra[u]!);
+	const kmen = kmenVyhonku(cesta[u], sevri(uzel.vetev, 0, n - 1), n, delkaKmene(v, prahy, 1));
+	const rust = hladce((v - prahy.vetveOd) / (prahy.vetvePlne - prahy.vetveOd));
+	const r = meritkoVetve(v, kmen, rust), dx = kmen.dx + r * roz.x[uzel.id], dy = kmen.dy + r * roz.y[uzel.id];
+	return { x: x + dx, y: y + dy, dx, dy };
+}
 function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y: number, strom: StromPoznamky, roz: ReturnType<typeof rozlozRust>, dotaz?: DotazVetve) {
 	const prahy = prahyPlatna[u]!, v = pohled.k * prahy.jednotka;
 	const rust = hladce((v - prahy.vetveOd) / (prahy.vetvePlne - prahy.vetveOd));
@@ -1344,7 +1372,7 @@ function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y:
 		const j = uzel.id, rodic = roz.rodice[j];
 		if (!roz.hloubka[j] || (uzel.druh === 'veta' && v < prahy.vety)) continue;
 		const slot = Math.min(n - 1, Math.max(0, uzel.vetev)), kmen = kmene[slot];
-		const r = rust * (DOSAH_VETVI * v - Math.hypot(kmen.dx,kmen.dy));
+		const r = meritkoVetve(v, kmen, rust);
 		const kx = x + kmen.dx, ky = y + kmen.dy;
 		const ax = kx + (rodic < 0 ? 0 : r * roz.x[rodic]), ay = ky + (rodic < 0 ? 0 : r * roz.y[rodic]);
 		const bx = kx + r * roz.x[j], by = ky + r * roz.y[j];
@@ -1931,8 +1959,8 @@ const MAX_PRIBLIZENI_POZNAMKY = 12;
 // jádro vyplní i pod dolní mezí zoomu vaultu (omezK).
 // Jen když okraje v ose nenechají ani 1 px, pás v ní není a záběr bere celou osu.
 // volná plocha Note map [x0, y0, x1, y1] (px): plátno bez okrajů zakrytých hostitelem; záběr do ní míří a popisky se drží v ní
-function volnaPlochaPoznamky(): [number, number, number, number] {
-	const zakryto = volby.zakrytoNoteMap?.() ?? null, okraj = (h: unknown) => (typeof h === 'number' && Number.isFinite(h) && h > 0 ? h : 0);
+function volnaPlochaPoznamky(vyberZTextu?: boolean): [number, number, number, number] {
+	const zakryto = volby.zakrytoNoteMap?.(vyberZTextu) ?? null, okraj = (h: unknown) => (typeof h === 'number' && Number.isFinite(h) && h > 0 ? h : 0);
 	let vlevo = okraj(zakryto?.vlevo), nahore = okraj(zakryto?.nahore), vpravo = okraj(zakryto?.vpravo), dole = okraj(zakryto?.dole);
 	if (sirka - vlevo - vpravo < 1) vlevo = vpravo = 0;
 	if (vyska - nahore - dole < 1) nahore = dole = 0;
@@ -2082,6 +2110,7 @@ function zavriPoznamku(obnovit = true) {
 	if (let_ === poznamka.letOtevreni) let_ = null;
 	if (let_ && let_ === poznamka.letPonoru) let_ = null;
 	poznamka = null;
+	vyberZTextu = null;
 	// Note map ve 3D: buffery pryč a při obnově kamera z doby otevření (bez letu); ve 2D bez Note map 3D nic nedělá
 	if (typeof pohled3d !== 'undefined' && pohled3d) pohled3d.zavriPoznamku(obnovit && pohled3dAktivni && stav ? stav.kamera3d ?? null : null);
 	aktualizujOvladaniPoznamky(null);
@@ -2116,19 +2145,111 @@ function poznamkaPoPrestavbe() {
 	zavriPoznamku(false);
 	volby.upozorni?.(textyNoteMap.zmizela);
 }
-function vyberUzelPoznamky(j: number, hlasit = true) {
+function vyberUzelPoznamky(j: number, hlasit = true, zdroj?: 'text') {
 	if (!poznamka) return;
+	if (!zdroj) vyberZTextu = null;
 	poznamka.vybranyUzel = j >= 0 && j < poznamka.strom.uzly.length ? j : -1;
 	if (pohled3dAktivni) pohled3d?.vyberUzelPoznamky(poznamka.vybranyUzel);
 	naplnPanel();
-	if (hlasit) volby.vybranUzelPoznamky?.(poznamka.vybranyUzel >= 0 ? poznamka.strom.uzly[poznamka.vybranyUzel] : null);
+	if (hlasit) volby.vybranUzelPoznamky?.(poznamka.vybranyUzel >= 0 ? poznamka.strom.uzly[poznamka.vybranyUzel] : null, zdroj);
 	pozadujSnimek();
 }
-function vyberRadek(radek: number) {
-	if (!poznamka) return;
+function uzelNaRadku(strom: StromPoznamky, radek: number, znak?: number) {
 	let nalez = -1;
-	poznamka.strom.uzly.forEach((uzel, j) => { if (j > 0 && uzel.radekOd <= radek && radek <= uzel.vlastniDo) nalez = j; });   // preorder: poslední shoda je nejhlubší
-	vyberUzelPoznamky(nalez, false);
+	const hloubky = new Uint16Array(strom.uzly.length);
+	for (const { id, rodic, radekOd, radekDo, vlastniDo, znakOd, znakDo, druh, samostatnaPriloha } of strom.uzly) {
+		if (!id) continue;
+		hloubky[id] = hloubky[rodic] + 1;
+		if (radek < radekOd || radek > vlastniDo) continue;
+		if (znak !== undefined) {
+			// Příloha má ve stromu jen číslo řádku. Nesmí zastínit všechny znaky vlastního textu rodiče.
+			if (druh === 'priloha' && !samostatnaPriloha) continue;
+			if ((radek === radekOd && znakOd !== undefined && znak < znakOd) ||
+				(radek === radekDo && znakDo !== undefined && znak >= znakDo)) continue;
+			if (nalez >= 0 && hloubky[id] < hloubky[nalez]) continue;
+		}
+		nalez = id;
+	}
+	return nalez;
+}
+function vyberRadek(radek: number, znak?: number) {
+	const p = poznamka, panel = panelRustu, strom = p?.strom ?? panel?.strom;
+	if (zniceno || pozastaveno || p?.navrat || !strom || !Number.isInteger(radek) || radek < 0 ||
+		(znak !== undefined && (!Number.isInteger(znak) || znak < 0))) return;
+	const nalez = uzelNaRadku(strom, radek, znak);
+	// Původní volání nad samostatnou mapou zůstává tichým výběrem celého řádku.
+	if (p && znak === undefined) { vyberUzelPoznamky(nalez, false); return; }
+	if (nalez < 0) return;
+	if (p) vyberUzelPoznamky(nalez, true, 'text');
+	else {
+		if (!panel?.strom) return;
+		vyberVetevPanelu(panel, nalez, -1, 'text');
+	}
+	vyberZTextu = { strom, uzel: nalez };
+	ukazVyberZTextu();
+}
+// Let míří dovnitř volné plochy pod lištu a mimo kartu. Viditelnost používá celý záběr volné plochy mimo kartu.
+function plochaCileZTextu(): [number, number, number, number] {
+	const [x0, y0, x1, y1] = volnaPlochaPoznamky(true);
+	const lista = koren.querySelector<HTMLElement>('.lista');
+	const vrch = lista && okno.getComputedStyle(lista).visibility === 'visible'
+		? sevri(lista.getBoundingClientRect().bottom - koren.getBoundingClientRect().top, y0, y1) : y0;
+	const ox = Math.min(24, (x1 - x0) / 2), oy = Math.min(24, (y1 - vrch) / 2);
+	return [x0 + ox, vrch + oy, x1 - ox, y1 - oy];
+}
+function zastavPohyb2d() {
+	prerusLet();
+	zrusPlynulyZoom();
+}
+let vyberZTextu: { strom: StromPoznamky; uzel: number } | null = null;
+function ukazVyberZTextu() {
+	const p = poznamka, panel = panelRustu, v = vyberZTextu;
+	if (!v || v.strom !== (p?.strom ?? panel?.strom) || v.uzel !== (p?.vybranyUzel ?? panel?.vetev)) return;
+	const j = v.uzel, veta = v.strom.uzly[j].druh === 'veta';
+	const plocha = volnaPlochaPoznamky(true), karta = volby.kartaVyberuNoteMap?.() ?? null;
+	if (pohled3dAktivni) { pohled3d?.ukazUzelPoznamky(j, plocha, plochaCileZTextu, karta); return; }
+
+	const bodVeVolnePlose = (x: number, y: number) => bodVObdelniku(x, y, plocha) && (!karta || !bodVObdelniku(x, y, karta));
+
+	let u: number, k: number, wx: number, wy: number, dx = 0, dy = 0;
+	if (p) {
+		u = p.uzel;
+		wx = px[u] + p.roz.x[j] * p.sPoz; wy = py[u] + p.roz.y[j] * p.sPoz;
+		const prahy = prahyZoomu(), z = pohled.k / p.kOtevreni * prahy.otevreni;
+		const [x, y] = naObrazovku(wx, wy, meritkoZ(u));
+		const kresliSe = viditelneUzlyNoteMap(p.strom, p.roz, z)[j];
+		if (kresliSe && bodVeVolnePlose(x, y)) { zastavPohyb2d(); return; }
+		// Převod měřítka tam a zpět se na hranici může zaokrouhlit pod práh.
+		k = veta && !kresliSe ? Math.max(pohled.k, p.kOtevreni * prahy.text / prahy.otevreni * (1 + 1e-9)) : pohled.k;
+	} else if (panel) {
+		u = panel.uzel;
+		wx = px[u]; wy = py[u];
+		if (!maSeznamDetailu || kostra[u] == null || kotvaSbaleni(u) !== u || !ladeniPrepinace.vyhonky) return;
+		const roz = geometrieProRust(u, v.strom).roz, t = prahyRustu(u);
+		const pred = polohaVetvePanelu(u, v.strom.uzly[j], roz, t, pohled.k);
+		if (pred && (!roz.hloubka[j] || kresleneStromy.has(u)) && bodVeVolnePlose(pred.x, pred.y)) { zastavPohyb2d(); return; }
+		const minimum = pred ? pohled.k : (veta ? t.vety : t.vetveOd) / t.jednotka * (1 + 1e-9);
+		k = Math.max(pohled.k, minimum);
+		const cil = polohaVetvePanelu(u, v.strom.uzly[j], roz, t, k);
+		if (!cil) return;
+		({ dx, dy } = cil);
+	} else return;
+
+	const s = meritkoZ(u), cx = sirka / 2, cy = vyska / 2;
+	const x = cx + (wx * k + pohled.x - cx) * s + dx, y = cy + (wy * k + pohled.y - cy) * s + dy;
+	const [xCile, yCile] = cilMimoKartu(x, y, plochaCileZTextu(), karta);
+	const cil = { k, x: pohled.x + (xCile - x) / s, y: pohled.y + (yCile - y) / s };
+	zastavPohyb2d();
+	const letVetve: Let2d = { od: { ...pohled }, cil, start: performance.now(), trvani: TRVANI_PONORU,
+		kotva: [wx, wy], maxLn: Math.log(MAX_POMER_SNIMKU), poTe: aktualizujCelek };
+	if (p) p.letPonoru = letVetve;
+	else if (panel) {
+		panel.letKVetvi = letVetve;
+		panel.letem = true;
+		cilPonoru = panel.uzel;
+	}
+	let_ = letVetve;
+	pozadujSnimek();
 }
 function zasahPoznamky(x: number, y: number) { return poznamka && poznamka.vysledek ? zasahNoteMap(poznamka.vysledek, x, y) : -1; }
 function kresliPoznamku() {
@@ -2222,6 +2343,7 @@ function nastavCastTelefonu(cast: CastTelefonu | null) {
 	}
 	castTelefonu = cast;
 	volby.castTelefonu?.(cast);
+	if (cast === 'map' || cast === 'split') ukazVyberZTextu();
 }
 function rozmisteniTelefonu() {
 	if (volby.castTelefonu && panelRustu && uzkaPlochaTelefonu()) nastavCastTelefonu(castTelefonu ?? 'text');
@@ -2231,9 +2353,10 @@ function zavriPanelRustu(obnovit = true) {
 	const panel = panelRustu;
 	if (!panel) return;
 	panelRustu = null;
+	vyberZTextu = null;
 	nastavCastTelefonu(null);
 	odhlasKlik();
-	if (let_ && let_ === panel.letOtevreni) let_ = null;
+	if (let_ && (let_ === panel.letOtevreni || let_ === panel.letKVetvi)) let_ = null;
 	volby.otevrenaPoznamka?.(null);
 	prvek('panel').classList.remove('s-notemap');
 	if (obnovit && panel.letem) {
@@ -2250,14 +2373,19 @@ function uzelSlotu(strom: StromPoznamky, slot: number) {
 	if (hlavni) return hlavni.id;
 	return slot === 0 ? strom.uzly.find(u => u.id > 0 && !(u.druh === 'nadpis' && u.uroven === 1))?.id ?? -1 : -1;
 }
+function vyberVetevPanelu(panel: PanelRustu, vetev: number, slot: number, zdroj?: 'text') {
+	panel.slot = slot;
+	panel.vetev = slot >= 0 && panel.strom ? uzelSlotu(panel.strom, slot) : vetev;
+	if (!zdroj) vyberZTextu = null;
+	naplnPanel();
+	if (panel.strom) volby.vybranUzelPoznamky?.(panel.strom.uzly[panel.vetev] ?? null, zdroj);
+	pozadujSnimek();
+}
 function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
 	if (u < 0 || typ[u] !== 1 || pozastaveno || (!volby.pozadujStrom && !volby.nactiStrom)) return;
 	if (panelRustu?.uzel === u) {
 		if (castTelefonu === 'map') nastavCastTelefonu('text');
-		panelRustu.slot = slot;
-		panelRustu.vetev = slot >= 0 && panelRustu.strom ? uzelSlotu(panelRustu.strom, slot) : vetev;
-		naplnPanel();
-		if (panelRustu.strom) volby.vybranUzelPoznamky?.(panelRustu.strom.uzly[panelRustu.vetev] ?? null);
+		vyberVetevPanelu(panelRustu, vetev, slot);
 		return;
 	}
 	ukonciHistorii();

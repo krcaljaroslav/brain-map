@@ -7,6 +7,55 @@
 import { jeCestaMimoMapu, postavMapu, VYCHOZI_VYLOUCENE_SLOZKY, type RozliseneVazby, type VaultProAdapter } from './adapter.ts';
 import { listyHostitele, PROMENNA_ODSAZENI, PROMENNA_PREKRYVU, prvkyMimoTok, TRIDA_LISTY_HOSTITELE, vyberListu, type DuvodNeviditelnosti } from './prostor-listu.ts';
 
+import type { App } from 'obsidian';
+import { t } from './i18n.ts';
+import { nactiPoznamku } from './poznamka-obsidian.ts';
+
+export const SEZNAM_PARITY = 'parita-seznam.json';
+export const SOUBOR_PARITY = 'parita-pozic.json';
+
+async function sha256(hodnota: string): Promise<string> {
+  const bajty = new TextEncoder().encode(hodnota);
+  const otisk = await globalThis.crypto.subtle.digest('SHA-256', bajty);
+  return Array.from(new Uint8Array(otisk), bajt => bajt.toString(16).padStart(2, '0')).join('');
+}
+
+/** Samostatný export pro D1. Obsah poznámek ani jejich cesty se do výsledku nekopírují. */
+export async function sestavExportPozic(app: Pick<App, 'vault' | 'metadataCache'>, seznam: unknown) {
+  if (!Array.isArray(seznam) || seznam.length === 0 || !seznam.every(
+    (cesta: unknown): cesta is string => typeof cesta === 'string' && cesta.endsWith('.md')
+      && !/[\\\x00]/.test(cesta) && cesta.split('/').every(dil => dil && dil !== '..' && dil !== '.'),
+  ) || new Set(seznam).size !== seznam.length) {
+    throw new Error(t('paritaNeplatnySeznam'));
+  }
+  const poznamky = [];
+  for (const [poradi, cesta] of seznam.entries()) {
+    const soubor = app.vault.getFileByPath(cesta);
+    if (!soubor) throw new Error(t('paritaPoznamkaChybi', { poradi: String(poradi + 1) }));
+    const { text, pozice } = await nactiPoznamku(app, soubor);
+    poznamky.push({
+      cestaSha256: await sha256(cesta),
+      textSha256: await sha256(text.replace(/\r\n?/g, '\n')),
+      pozice: {
+        headings: await Promise.all(pozice.headings.map(async ({ level, line, heading }) => ({
+          level, line, sha256: await sha256(heading),
+        }))),
+        listItems: await Promise.all(pozice.listItems.map(async ({ parent, task, line, endLine }) => ({
+          line, endLine, parent: Object.is(parent, -0) ? -1 : parent,
+          ...(task === undefined ? {} : { taskSha256: await sha256(task) }),
+        }))),
+        sections: await Promise.all(pozice.sections.map(async ({ type, line, endLine }) => ({
+          line, endLine, sha256: await sha256(type),
+        }))),
+        embeds: await Promise.all(pozice.embeds.map(async ({ line, link }) => ({
+          line, sha256: await sha256(link),
+        }))),
+      },
+    });
+  }
+  return { schema: 1, poznamky };
+}
+
 export interface Diagnostika {
   vznik?: ReturnType<typeof import('./jadro/historie.ts').diagnostikaVzniku>;
   verzeObsidianu: string;

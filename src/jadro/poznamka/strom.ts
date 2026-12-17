@@ -29,6 +29,8 @@ export interface UzelPoznamky {
 	/** jen věta: sloupec začátku na radekOd a sloupec za koncem na radekDo */
 	znakOd?: number;
 	znakDo?: number;
+	/** Příloha je jediný obsah svého zdrojového řádku. */
+	samostatnaPriloha?: true;
 	/** pořadí hlavní větve, před prvním hlavním nadpisem -1 */
 	vetev: number;
 	ikona?: string;
@@ -47,7 +49,7 @@ export interface VolbyStromu { cesta: string; jenNadpisy?: boolean; stropUzlu?: 
 interface Zdroj { text: string; zacatky: number[] }
 interface Rozpracovany {
 	druh: DruhUzlu; uroven: number; text: string; posun: number; radekOd: number; radekDo: number;
-	znakOd?: number; znakDo?: number; vetev: number; ikona?: string; deti: Rozpracovany[];
+	znakOd?: number; znakDo?: number; samostatnaPriloha?: true; vetev: number; ikona?: string; deti: Rozpracovany[];
 }
 type Zaznam =
 	| { radek: number; nadpis: NadpisMD }
@@ -262,9 +264,58 @@ function vlozPokracovani(stavba: Stavba, pokracovani: Pokracovani) {
 	pridejVety(stavba, uzel);
 }
 
+export const VLOZENI_WIKI = /!\[\[([^\]|#]*)(?:[#|][^\]]*)?\]\]/g;
+/** Index ']', který uzavírá '[' na indexu od (vnořené hranaté závorky se párují, '\' escapuje znak); -1 = neuzavřeno. */
+export function konecPopisu(radek: string, od: number): number {
+	let hloubka = 0;
+	for (let i = od; i < radek.length; i++) {
+		if (radek[i] === '\\') i++;
+		else if (radek[i] === '[') hloubka++;
+		else if (radek[i] === ']' && --hloubka === 0) return i;
+	}
+	return -1;
+}
+/**
+ * Index ')', který uzavírá cíl obrázku od '(' na indexu od: adresa v <lomených závorkách>, vyvážené kulaté závorky v adrese
+ * (diagram(v2).png) a titulek v uvozovkách za mezerou (escapovaný znak v titulku ho neukončí); -1 = neuzavřeno (Markdown z toho
+ * obrázek neudělá).
+ */
+export function konecCile(radek: string, od: number): number {
+	let i = od + 1;
+	while (radek[i] === ' ') i++;
+	if (radek[i] === '<') { const k = radek.indexOf('>', i); if (k < 0) return -1; i = k + 1; }
+	for (let hloubka = 1; i < radek.length; i++) {
+		const znak = radek[i];
+		if (znak === '\\') i++;
+		else if ((znak === '"' || znak === "'") && /\s/.test(radek[i - 1])) {
+			let k = i + 1;
+			while (k < radek.length && radek[k] !== znak) k += radek[k] === '\\' ? 2 : 1;
+			if (k >= radek.length) return -1;
+			i = k;
+		}
+		else if (znak === '(') hloubka++;
+		else if (znak === ')' && --hloubka === 0) return i;
+	}
+	return -1;
+}
+
+// Koncová závorka zápisu po již přečteném popisu. Neuzavřený cíl v kulatých závorkách není obrázek.
+export function konecObrazku(text: string, zaPopisem: number): number {
+	if (text[zaPopisem + 1] === '(') return konecCile(text, zaPopisem + 1);
+	if (text[zaPopisem + 1] === '[') {
+		const konec = text.indexOf(']', zaPopisem + 2);
+		if (konec >= 0) return konec;
+	}
+	return zaPopisem;
+}
+
 function vlozPrilohu(stavba: Stavba, vlozeni: VlozeniMD) {
 	const rodic = stavba.vlastnikRadku.get(vlozeni.line) ?? podNadpisem(stavba);
 	const uzel = novyUzel('priloha', 0, vlozeni.link, 0, vlozeni.line, vlozeni.line, rodic.vetev);
+	const radek = radekTextu(stavba.zdroj, vlozeni.line), zapis = radek.trim();
+	const wiki = zapis.startsWith('![[') ? zapis.match(VLOZENI_WIKI)?.[0] : undefined;
+	const zaPopisem = zapis.startsWith('![') && !zapis.startsWith('![[') ? konecPopisu(zapis, 1) : -1;
+	if (wiki === zapis || (zaPopisem >= 0 && konecObrazku(zapis, zaPopisem) === zapis.length - 1)) uzel.samostatnaPriloha = true;
 	uzel.ikona = ikonaPrilohy(vlozeni.link);
 	pripoj(stavba, rodic, uzel);
 }
@@ -292,6 +343,7 @@ function zplosti(koren: Rozpracovany, bezVet: boolean, maxZnaku: number): UzelPo
 		const hotovy: UzelPoznamky = { id, rodic, druh: uzel.druh, uroven: uzel.uroven, text: zkrat(uzel.text, maxZnaku), radekOd: uzel.radekOd, radekDo: uzel.radekDo, vlastniDo: uzel.radekDo, vetev: uzel.vetev };
 		if (uzel.znakOd !== undefined && uzel.znakDo !== undefined) { hotovy.znakOd = uzel.znakOd; hotovy.znakDo = uzel.znakDo; }
 		if (uzel.ikona) hotovy.ikona = uzel.ikona;
+		if (uzel.samostatnaPriloha) hotovy.samostatnaPriloha = true;
 		uzly.push(hotovy);
 		for (let i = uzel.deti.length - 1; i >= 0; i--) zasobnik.push({ uzel: uzel.deti[i], rodic: id });
 	}
