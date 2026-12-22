@@ -42,14 +42,21 @@ function mezery(s: string, zacatek = 0): number {
 	return sloupec - zacatek;
 }
 
-function bezOdsazeni(s: string, pocet: number): string {
-	let i = 0, sloupec = 0;
+function bezOdsazeni(s: string, pocet: number, zacatek = 0): string {
+	let i = 0, sloupec = zacatek;
 	// I další tabulátor míří na zarážku původního řádku. Po odečtení
 	// prefixu by jinak vnořená položka mohla vypadat jako líný řádek.
 	while (s[i] === ' ' || s[i] === '\t') {
 		sloupec += s[i++] === '\t' ? 4 - sloupec % 4 : 1;
 	}
-	return ' '.repeat(Math.max(0, sloupec - pocet)) + s.slice(i);
+	return ' '.repeat(Math.max(0, sloupec - zacatek - pocet)) + s.slice(i);
+}
+
+function bezCitace(zdroj: Zdroj, i: number): string {
+	// Značka spotřebuje jediný sloupec z mezery či tabulátoru za >.
+	const s = zdroj.radky[i];
+	const konec = s.indexOf('>') + 1;
+	return bezOdsazeni(s.slice(konec), 1, zdroj.sloupec(i) + mezery(s) + 1);
 }
 
 function vlozeni(p: PoziceMD, text: string, zacatek: number) {
@@ -65,24 +72,27 @@ function vlozeni(p: PoziceMD, text: string, zacatek: number) {
 
 interface Zdroj {
 	radky: string[];
-	bezPrefixu: Set<number>;
+	bezPrefixu: Map<number, number>; // řádek pokračování → počet chybějících značek citace
+	odSeznamu: number;
 	ma(i: number): boolean;
+	sloupec(i: number): number;
 }
 
 // ma(i) doplní jen řádky potřebné pro právě čtený blok. Po návratu z bloky()
 // vnější zdroj pokračuje od prvního nespotřebovaného řádku v původním znění.
 function kontejner(venku: Zdroj, start: number, prvni: string, odsazeni?: number): Zdroj {
 	const radky = [prvni];
-	const bezPrefixu = new Set<number>();
+	const bezPrefixu = new Map<number, number>();
 	function ma(i: number): boolean {
 		while (radky.length <= i) {
 			const j = start + radky.length;
 			if (!venku.ma(j)) return false;
 			const s = venku.radky[j];
-			const zdedeny = venku.bezPrefixu.has(j);
+			const chybi = venku.bezPrefixu.get(j);
+			const zdedeny = chybi !== undefined;
 			// Pokračování citace může být odsazeno i o více než tři mezery.
 			if (!zdedeny && odsazeni === undefined && /^[ \t]*>/.test(s)) {
-				radky.push(s.replace(/^[ \t]*>[ \t]?/, ''));
+				radky.push(bezCitace(venku, j));
 			} else if (!zdedeny && odsazeni !== undefined && mezery(s) >= odsazeni) {
 				radky.push(bezOdsazeni(s, odsazeni));
 			} else {
@@ -91,15 +101,37 @@ function kontejner(venku: Zdroj, start: number, prvni: string, odsazeni?: number
 				} else if (PRAZDNY.test(radky[radky.length - 1]) || (!zdedeny && prerusuje(venku, j, true))) {
 					return false;
 				}
+				// První vynechané > dovolí pokračování odstavce. Při dalším
+				// generátor zkouší značku bloku už bez odsazení vnější citace.
+				const chybiCitaci = (chybi ?? 0) + Number(odsazeni === undefined);
+				if (chybiCitaci >= 2) {
+					const obsah = s.replace(/^[ \t]+/, '');
+					if (POLOZKA.exec(obsah)?.[4].includes('\t')) return false;
+					if (prerusuje(venku, j, true, obsah)) return false;
+				}
+				if (!zdedeny && odsazeni !== undefined && mezery(s) >= 4) {
+					// Řádek nedosáhl obsahu položky. Další značka seznamu v pásmu
+					// odsazeného kódu v takovém případě odstavec nepřeruší, čára ano.
+					const obsah = s.replace(/^[ \t]+/, '');
+					if ((CARA.test(obsah) || !POLOZKA.test(obsah)) && prerusuje(venku, j, true, obsah)) return false;
+				}
 				// Odsazení položky odečteme pro text víceřádkového nadpisu.
 				// Příznak se dědí, takže řádek nemůže sám začít blok ani podtrhnout nadpis.
-				bezPrefixu.add(radky.length);
+				bezPrefixu.set(radky.length, chybiCitaci);
 				radky.push(odsazeni === undefined ? s : bezOdsazeni(s, odsazeni));
 			}
 		}
 		return true;
 	}
-	return { radky, bezPrefixu, ma };
+	// Prefix položky je pevný, prefix citace se může řádek od řádku lišit.
+	function sloupec(i: number): number {
+		if (odsazeni !== undefined) return venku.sloupec(start + i) + odsazeni;
+		const s = venku.radky[start + i];
+		return venku.odSeznamu + mezery(s) + 1 + Number(/[ \t]/.test(s[s.indexOf('>') + 1]));
+	}
+	// Uvnitř citace začíná odsazení seznamů znovu od nuly.
+	const odSeznamu = odsazeni === undefined ? 0 : venku.odSeznamu + odsazeni;
+	return { radky, bezPrefixu, odSeznamu, ma, sloupec };
 }
 
 // %% a $$ tvoří blok jen s druhou samostatnou značkou v témže kontejneru.
@@ -114,9 +146,7 @@ function konecBloku(zdroj: Zdroj, i: number): number {
 	return -1;
 }
 
-function prerusuje(zdroj: Zdroj, i: number, mimoKontejner = false): boolean {
-	const { radky } = zdroj;
-	const s = radky[i];
+function prerusuje(zdroj: Zdroj, i: number, mimoKontejner = false, s = zdroj.radky[i]): boolean {
 	const m = POLOZKA.exec(s);
 	return ATX.test(s) || CITACE.test(s) || PLOT.test(s) || CARA.test(s)
 		|| !!(m && (mimoKontejner || ((!m[3] || Number(m[3]) === 1) && s.length > m[0].length)))
@@ -173,7 +203,8 @@ function seznam(p: PoziceMD, zdroj: Zdroj, i: number, posun: number, hloubka: nu
 		const polozka: OdrazkaMD = { line, endLine: line, parent };
 		p.listItems.push(polozka);
 		const znaky = m[1].length + m[2].length;
-		const sirka = mezery(m[4], znaky);
+		const sloupec = zdroj.sloupec(i);
+		const sirka = mezery(m[4], sloupec + znaky);
 		const odsazeni = znaky + (sirka > 4 || m[0] === s ? 1 : sirka);
 		const prvniRadek = ' '.repeat(Math.max(0, znaky + sirka - odsazeni)) + s.slice(m[0].length);
 		if (PRAZDNY.test(prvniRadek) && zdroj.ma(i + 1) && PRAZDNY.test(radky[i + 1])) {
@@ -217,7 +248,7 @@ function bloky(p: PoziceMD, zdroj: Zdroj, posun: number, hloubka: number, rodic?
 			continue;
 		}
 		if (CITACE.test(s)) {
-			const telo = kontejner(zdroj, i, s.replace(CITACE, ''));
+			const telo = kontejner(zdroj, i, bezCitace(zdroj, i));
 			i += bloky(p, telo, line, hloubka + 1, rodic);
 			continue;
 		}
@@ -271,7 +302,7 @@ function bloky(p: PoziceMD, zdroj: Zdroj, posun: number, hloubka: number, rodic?
 
 function rozbor(radky: string[], posun: number): PoziceMD {
 	const p: PoziceMD = { headings: [], listItems: [], sections: [], embeds: [] };
-	bloky(p, { radky, bezPrefixu: new Set(), ma: i => i < radky.length }, posun, 0);
+	bloky(p, { radky, bezPrefixu: new Map(), odSeznamu: 0, ma: i => i < radky.length, sloupec: () => 0 }, posun, 0);
 	return p;
 }
 

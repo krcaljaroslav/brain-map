@@ -1,6 +1,6 @@
 import { diagnostikaVzniku } from './src/jadro/historie.ts';
 import { getAllTags, apiVersion, Notice, Platform, Plugin, TFile, normalizePath } from 'obsidian';
-import { hlavniUroven } from './src/jadro/poznamka/rust.ts';
+import { KostraPoznamek, pocetVetvi } from './src/kostra.ts';
 import { postavMapu, type DataMapy } from './src/adapter.ts';
 import { SEZNAM_PARITY, SOUBOR_PARITY, sestavExportPozic, sestavDiagnostiku, ZaznamGeometrie, type ExportGeometrie } from './src/diagnostika.ts';
 import { MozekPohled, TYP_POHLEDU } from './src/pohled.ts';
@@ -31,6 +31,7 @@ export function jeOznacenaPoznamkaGeometrie(text: string): boolean {
 
 /** Pohled „Mozek" (ItemView) s jádrem mapy, příkazy, ikona v liště, export diagnostiky a nastavení v data.json (B2). */
 export default class MozekMapaPlugin extends Plugin {
+  readonly kostraPoznamek = new KostraPoznamek(this.app.vault);
   nastaveni: NastaveniMozku = vychoziNastaveni();
   /** Záznam geometrie listu mapy (P7 k2): kruhový buffer v paměti, napojí ho pohled, zapíše jen příkaz Export diagnostiky. */
   readonly zaznamGeometrie = new ZaznamGeometrie();
@@ -44,6 +45,9 @@ export default class MozekMapaPlugin extends Plugin {
   async onload(): Promise<void> {
     this.nastaveni = nactiNastaveni(await this.loadData());
     this.promitnuteVyloucene = JSON.stringify([this.nastaveni.vylouceneSlozky, this.nastaveni.vylouceneTagy]);
+    const { vault } = this.app;
+    this.registerEvent(vault.on('delete', soubor => this.kostraPoznamek.zapomen(soubor.path, !(soubor instanceof TFile))));
+    this.registerEvent(vault.on('rename', (soubor, stara) => this.kostraPoznamek.zapomen(stara, !(soubor instanceof TFile))));
     this.registerView(TYP_POHLEDU, (leaf) => new MozekPohled(leaf, this));
     this.addRibbonIcon('brain', t('nazevPohledu'), () => { void this.otevriMapu(); });
     this.addCommand({
@@ -82,9 +86,8 @@ export default class MozekMapaPlugin extends Plugin {
     data.kostra = data.nodes.map(([, , typ, , cesta]) => {
       if (typ !== 1) return null;
       const soubor = this.app.vault.getAbstractFileByPath(cesta);
-      const nadpisy = soubor instanceof TFile ? this.app.metadataCache.getFileCache(soubor)?.headings ?? [] : [];
-      const hlavni = hlavniUroven(nadpisy);
-      return nadpisy.filter(n => n.level === hlavni).length;
+      if (!(soubor instanceof TFile)) return 0;
+      return this.kostraPoznamek.najdi(soubor) ?? pocetVetvi(this.app.metadataCache.getFileCache(soubor)?.headings ?? []);
     });
     return data;
   }

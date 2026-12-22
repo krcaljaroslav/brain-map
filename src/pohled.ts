@@ -1,16 +1,19 @@
 import { ItemView, Notice, Platform, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import { platnyStavPohledu, vytvorMapu, type InstanceMapy, type StavPohledu, type VolbyMapy } from './jadro/mapa.ts';
+import type { KostraPoznamek, Vysledek } from './kostra.ts';
 import type { DataMapy, Vazba } from './adapter.ts';
 import type { ZaznamGeometrie } from './diagnostika.ts';
 import { pripojProstorListu, type ProstorListu } from './prostor-listu.ts';
 import { t, textyMapy, textyHistorie } from './i18n.ts';
 
 export const TYP_POHLEDU = 'brain-map';
+const ODSTUP_KOSTRY_MS = 2000;
 const KLIC_SBALENE = 'mozek.sbalene';
 
 /** Co pohled potřebuje od pluginu (ne třída pluginu: main.ts importuje pohled, kruh by se nehodil). */
 export interface PluginProPohled {
   postavData(): DataMapy;
+  readonly kostraPoznamek?: KostraPoznamek;
   /** Volby jádra pod klíči mozek.* z nastavení pluginu (sbalené cesty, které ve vaultu teď nejsou, plugin nepředá, ale neukládá). */
   hodnotyMapy(): Record<string, string>;
   /** Změna volby z UI mapy (uloz; null = zapomen) do nastavení pluginu a data.json; znaPohled = cesta je ve snímku dat, který mapa dostala. */
@@ -54,6 +57,11 @@ export function vazbyKeStejnemuStromu(stara: DataMapy, nova: DataMapy): Vazba[] 
 }
 
 export class MozekPohled extends ItemView {
+  private odpojKostru?: () => void;
+  private odkladKostry?: ReturnType<typeof globalThis.setTimeout>;
+  private readonly zachyceneUkazatele = new Set<number>();
+  private posledniKostra = -Infinity;
+  private readonly zmenyKostry = new Map<string, Vysledek>();
   private mapa: InstanceMapy | null = null;
   private data: DataMapy | null = null;
   private cekajiciZmena: { okno: Window; id: number } | null = null;
@@ -88,6 +96,23 @@ export class MozekPohled extends ItemView {
       this.registerDomEvent(cil as HTMLElement, typ as keyof HTMLElementEventMap, fn, dalsi);
     }, Platform.isMobile);
     this.mapa = vytvorMapu(this.contentEl, this.data, { ...this.volbyMapy(), stavPohledu: this.stavKObnoveni });
+    // Obě plátna zachytí ukazatel při pointerdown. Sledujeme i sevření dvěma prsty
+    // a podržení před začátkem pohybu, kdy ještě není nastavená třída tahnu.
+    this.registerDomEvent(this.contentEl, 'pointerdown', e => {
+      // Tlačítka panelu mohou při změně vazeb zmizet i bez lostpointercapture.
+      const cil = e.target as Element;
+      if (cil.tagName === 'CANVAS' && cil.hasPointerCapture(e.pointerId)) this.zachyceneUkazatele.add(e.pointerId);
+    });
+    this.registerDomEvent(this.contentEl, 'lostpointercapture', e => this.zachyceneUkazatele.delete(e.pointerId));
+    // Uvolní-li jádro zachycení samo (skrytí listu, 3D → 2D) a ukazatel se nepohnul, lostpointercapture nepřijde.
+    for (const typ of ['pointerup', 'pointercancel'] as const) {
+      this.registerDomEvent(this.contentEl.ownerDocument, typ, e => this.zachyceneUkazatele.delete(e.pointerId));
+    }
+    this.odpojKostru = this.plugin.kostraPoznamek?.pripoj(zmeny => {
+      for (const [cesta, vysledek] of zmeny) this.zmenyKostry.set(cesta, vysledek);
+      if (this.odkladKostry === undefined) this.promitniKostru();
+    });
+    this.plugin.kostraPoznamek?.dopln(this.data);
     this.stavKObnoveni = null;   // předaný jádru: čekající stav odtud drží jádro (stavPohledu)
     this.prostor.zmer();   // stav při otevření: pozorovatel contentEl hlásí až změnu
     // záznam geometrie pro Export diagnostiky : v paměti pluginu, při události nic nezapisuje
@@ -108,6 +133,10 @@ export class MozekPohled extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.zachyceneUkazatele.clear();
+    this.odpojKostru?.();
+    this.odpojKostru = undefined;
+    this.zrusOdkladKostry();
     this.zrusCekajiciZmenu();
     this.stavPoZavreni = this.mapa?.stavPohledu() ?? this.stavPoZavreni;
     this.odpojGeometrii?.();
@@ -143,6 +172,44 @@ export class MozekPohled extends ItemView {
     this.cekajiciZmena = null;
   }
 
+  private zrusOdkladKostry(): void {
+    globalThis.clearTimeout(this.odkladKostry);
+    this.odkladKostry = undefined;
+    this.zmenyKostry.clear();
+  }
+
+  private probihaInterakce(stav: InstanceMapy['ladeni']): boolean {
+    const kamera = stav.pohled3d as { leti?: boolean } | null;
+    const panel = stav.poznamka as { otevrena?: boolean } | undefined;
+    return !!(this.zachyceneUkazatele.size || stav.leti || kamera?.leti || stav.zoomCeka
+      || this.contentEl.querySelector('.vysledky:not([hidden]), .mozek-panel-menu:not([hidden])')
+      || stav.historie || panel?.otevrena);
+  }
+
+  private promitniKostru(): void {
+    this.odkladKostry = undefined;
+    if (!this.mapa || !this.data?.kostra) return;
+    // nastavData přeruší let a historii, zavře panel, nabídku i výsledky hledání.
+    // Odstup měříme od skutečného překreslení, včetně konce krátkých běhů.
+    const zbyva = this.posledniKostra + ODSTUP_KOSTRY_MS - performance.now();
+    if (zbyva > 0 || this.probihaInterakce(this.mapa.ladeni)) {
+      this.odkladKostry = globalThis.setTimeout(() => this.promitniKostru(), zbyva > 0 ? Math.ceil(zbyva) : 200);
+      return;
+    }
+    const { nodes, kostra } = this.data;
+    const nova = kostra.map((k1, i) => {
+      const cesta = nodes[i][4], zmena = this.zmenyKostry.get(cesta);
+      if (!zmena || zmena.k1 === k1) return k1;
+      const stat = this.app.vault.getFileByPath(cesta)?.stat;
+      return stat && stat.mtime === zmena.mtime && stat.size === zmena.size ? zmena.k1 : k1;
+    });
+    this.zmenyKostry.clear();
+    if (nova.every((k1, i) => k1 === kostra[i])) return;
+    this.data = { ...this.data, kostra: nova };
+    this.mapa.nastavData(this.data);
+    this.posledniKostra = performance.now();
+  }
+
   /** Po onClose je mapa null, takže pozdní událost resolved nic nekreslí. */
   prestavVazby(): void {
     this.zrusCekajiciZmenu();
@@ -152,22 +219,7 @@ export class MozekPohled extends ItemView {
     if (!vazby) return;
     const stareIndexy = new Map(this.data.nodes.map((uzel, index) => [uzel[4], index]));
     const tags = nova.tags?.map(tag => ({ ...tag, notes: tag.notes.map(index => stareIndexy.get(nova.nodes[index][4])).filter((index): index is number => index !== undefined) })).filter(tag => tag.notes.length);
-    if (nova.kostra) {
-      const kostra = this.data.kostra?.slice() ?? this.data.nodes.map(() => null);
-      let zmenaKostry = false;
-      nova.nodes.forEach((uzel, i) => {
-        const index = stareIndexy.get(uzel[4]);
-        if (index !== undefined && kostra[index] !== nova.kostra![i]) {
-          kostra[index] = nova.kostra![i];
-          zmenaKostry = true;
-        }
-      });
-      if (zmenaKostry) {
-        this.data = { ...this.data, kostra, links: vazby, tags };
-        this.mapa.nastavData(this.data);
-        return;
-      }
-    }
+    this.plugin.kostraPoznamek?.dopln(nova);
     const zmenaTagu = JSON.stringify(tags ?? []) !== JSON.stringify(this.data.tags ?? []);
     if (zmenaTagu) this.mapa.nastavTagy(tags ?? []);
     if (!zmenaTagu && JSON.stringify(vazby) === JSON.stringify(this.data.links)) return;
@@ -190,7 +242,9 @@ export class MozekPohled extends ItemView {
       new Notice(`${t('obnovitSelhalo')}: ${String(chyba)}`);
       return false;
     }
+    this.zrusOdkladKostry();
     this.data = nova;
+    this.plugin.kostraPoznamek?.dopln(nova);
     this.mapa.nastavVolby({ [KLIC_SBALENE]: this.plugin.hodnotyMapy()[KLIC_SBALENE] });
     return true;
   }

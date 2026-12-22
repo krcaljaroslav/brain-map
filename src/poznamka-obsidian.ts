@@ -1,5 +1,6 @@
 import type { App, CachedMetadata, TFile } from 'obsidian';
 import { t } from './i18n.ts';
+import { parsujPoznamku } from './jadro/poznamka/parser.ts';
 import { sestavStrom, type PoziceMD, type StromPoznamky, type VolbyStromu } from './jadro/poznamka/strom.ts';
 
 export function poziceZCache(cache: CachedMetadata): PoziceMD {
@@ -37,6 +38,10 @@ export async function stromZPoznamky(
   app: Pick<App, 'vault' | 'metadataCache'>, soubor: TFile,
   volby: Omit<VolbyStromu, 'cesta' | 'jenNadpisy'> = {},
 ): Promise<StromPoznamky> {
-  const { text, pozice } = await nactiPoznamku(app, soubor);
+  const { path, stat: { mtime, size } } = soubor;
+  const text = await app.vault.cachedRead(soubor);
+  if (soubor.path !== path || soubor.stat.mtime !== mtime || soubor.stat.size !== size
+      || app.vault.getFileByPath(path) !== soubor) throw new Error(t('poznamkaZmenena'));
+  const pozice = parsujPoznamku(text);
   return sestavStrom(text, pozice, { ...volby, cesta: soubor.path, jenNadpisy: false });
 }
