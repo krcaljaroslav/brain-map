@@ -7,6 +7,7 @@ import type { DataMapy } from '../src/adapter.ts';
 import { platneBezDetailu } from '../src/jadro/poznamka/rust.ts';
 import { jazykWebu, textyWebu, type TextyObaluWebu, type TextyWebu } from '../src/i18n.ts';
 import { vytvorMapu, type InstanceMapy } from '../src/jadro/mapa.ts';
+import { poziceObsahu } from '../src/jadro/poznamka/parser.ts';
 import { ikonaPrilohy, konecCile, konecObrazku, konecPopisu, sestavStrom, VLOZENI_WIKI, type PoziceMD, type StromPoznamky, type UzelPoznamky } from '../src/jadro/poznamka/strom.ts';
 
 const KLIC_VAULTU = 'mozek.vault';
@@ -269,8 +270,10 @@ export function vytvorNacitaniStromu(data: unknown, adresaDat: string, stahni: t
 		}
 		let polozka: UlozenyStrom;
 		try {
-			const soubor: unknown = JSON.parse(new TextDecoder().decode(telo));
-			if (!platnySoubor(soubor)) throw new Error();
+			const vstup: unknown = JSON.parse(new TextDecoder().decode(telo));
+			if (!platnySoubor(vstup)) throw new Error();
+			// Jediný rozbor pro strom i čtenáře panelu v LRU.
+			const soubor = { ...vstup, pozice: poziceObsahu(vstup) };
 			const strom = sestavStrom(soubor.text.join('\n'), soubor.pozice, { cesta: uloha.cesta, jenNadpisy: soubor.jenNadpisy });
 			polozka = {soubor, strom, bajty: telo.byteLength};
 		} catch { throw new Error(texty.obsahVadny); }
@@ -498,17 +501,17 @@ function prefixCitace(radek: string, n: number): number {
 interface PolozkaMD { sloupec: number; obsah: number; cislo: number | null; oddelovac: string }
 
 /**
- * Bloky všech řádků souboru (null u prázdných): nadpis ATX i setext (podtržení se skryje; s pozicemi generátoru podle rozsahu sekce
+ * Bloky všech řádků souboru (null u prázdných): nadpis ATX i setext (podtržení se skryje; s pozicemi parseru podle rozsahu sekce
  * heading, bez nich pravidlem „= nebo - pod odstavcem"), blok kódu mezi ``` / ~~~ i v citaci a v položce seznamu (prefix kontejneru
  * se odečte a skryje, uvnitř bez syntaxe, # tam nadpis není), vodorovná čára, citace (i callout bez [!typ]), odrážky -, *, + s úrovní
  * podle odsazení, úkoly, číslované seznamy (číslo podle pořadí v seznamu), pokračování položky; ostatní odstavec. nadpisy = řádek →
- * úroveň z pozic generátoru (stejný zdroj jako strom Note map), sekceNadpisu = řádek nadpisu → poslední řádek jeho sekce; regulární
+ * úroveň z pozic parseru (stejný zdroj jako strom Note map), sekceNadpisu = řádek nadpisu → poslední řádek jeho sekce; regulární
  * výraz ATX je záloha pro soubor bez nich.
  */
 export function blokyMarkdownu(radky: readonly string[], nadpisy: ReadonlyMap<number, number> = new Map(), sekceNadpisu: ReadonlyMap<number, number> = new Map(),
 	blokyGeneratoru: ReadonlyMap<number, 'kod' | 'cara'> = new Map(), polozkyGeneratoru?: ReadonlySet<number>): (BlokMD | null)[] {
 	const bloky: (BlokMD | null)[] = new Array(radky.length).fill(null);
-	// další řádky víceřádkového nadpisu podle sekce generátoru (setext: podtržení je poslední řádek sekce)
+	// další řádky víceřádkového nadpisu podle sekce parseru (setext: podtržení je poslední řádek sekce)
 	const castNadpisu = new Map<number, { uroven: number; podtrzeni: boolean }>();
 	for (const [radek, konec] of sekceNadpisu) {
 		const uroven = nadpisy.get(radek);
@@ -541,7 +544,7 @@ export function blokyMarkdownu(radky: readonly string[], nadpisy: ReadonlyMap<nu
 			}
 			plot = null;
 		}
-		// blok nejvyšší úrovně podle sekce generátoru: odsazený kód (doslova, skryté jen 4 sloupce odsazení) a vodorovná čára (k3)
+		// blok nejvyšší úrovně podle sekce parseru: odsazený kód (doslova, skryté jen 4 sloupce odsazení) a vodorovná čára (k3)
 		const zGeneratoru = blokyGeneratoru.get(r);
 		if (zGeneratoru) {
 			bloky[r] = zGeneratoru === 'kod' ? blok(['kod'], znakuOdsazeni(radek, 4), false) : blok(['cara'], delka, false);
@@ -598,7 +601,7 @@ export function blokyMarkdownu(radky: readonly string[], nadpisy: ReadonlyMap<nu
 			bloky[r] = blok([...tridyCitace, 'nadpis', `h${uroven}`], zacatek + (atx ? atx[0].length : odsazeni.znaku), true, urovenCitace, zaver ? zacatek + atx![0].length + zaver.index : delka);
 			seznam.length = 0; return;
 		}
-		// položka jen tam, kde ji vidí generátor (pozice.listItems): 2. za odstavcem je jeho pokračování, ne položka (k4)
+		// položka jen tam, kde ji vidí parser (pozice.listItems): 2. za odstavcem je jeho pokračování, ne položka (k4)
 		const znacka = !polozkyGeneratoru || polozkyGeneratoru.has(r) ? /^([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(zbytek.slice(odsazeni.znaku)) : null;
 		if (znacka) {
 			// sourozenec = položka téže úrovně (stejný sloupec značky) těsně nad: číslovaný seznam pokračuje jejím číslem + 1
@@ -1045,20 +1048,20 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyObaluWebu, vybe
 			let nouze = false;
 			try {
 				let predchozi = -1;
-				// úrovně nadpisů z pozic generátoru (stejný zdroj jako strom Note map); pozice mají ověřený jen tvar polí, ne položek
+				// úrovně nadpisů ze stejného rozboru jako strom Note map
 				const nadpisy = new Map<number, number>();
 				for (const n of soubor ? soubor.pozice.headings : []) if (n && Number.isInteger(n.line) && Number.isInteger(n.level)) nadpisy.set(n.line, Math.min(6, Math.max(1, n.level)));
 				// rozsah sekce nadpisu: setext nadpis má podtržení na posledním řádku sekce (skryje se, ani doslova, ani jako čára)
 				const sekceNadpisu = sekceNadpisuPanelu(soubor);
 				const zdroj = soubor ? soubor.text : [];
-				// typ a rozsah bloků nejvyšší úrovně ze sekcí generátoru (k3): code bez plotu na prvním řádku = odsazený kód, thematicBreak = čára
+				// typ a rozsah bloků nejvyšší úrovně ze sekcí parseru (k3): code bez plotu na prvním řádku = odsazený kód, thematicBreak = čára
 				const blokyGeneratoru = new Map<number, 'kod' | 'cara'>();
 				for (const s of soubor ? soubor.pozice.sections : []) {
 					if (!s || !Number.isInteger(s.line) || !Number.isInteger(s.endLine) || s.line < 0 || s.endLine >= zdroj.length || s.endLine < s.line) continue;
 					if (s.type === 'thematicBreak') blokyGeneratoru.set(s.line, 'cara');
 					else if (s.type === 'code' && !/^ {0,3}(`{3,}|~{3,})/.test(zdroj[s.line])) for (let r = s.line; r <= s.endLine; r++) blokyGeneratoru.set(r, 'kod');
 				}
-				// řádky položek seznamu z generátoru (k4): značka mimo ně je text odstavce
+				// řádky položek seznamu z parseru (k4): značka mimo ně je text odstavce
 				const polozky = soubor ? new Set<number>() : undefined;
 				for (const o of soubor ? soubor.pozice.listItems : []) if (o && Number.isInteger(o.line)) polozky!.add(o.line);
 				const bloky = blokyMarkdownu(zdroj, nadpisy, sekceNadpisu, blokyGeneratoru, polozky), rozboryRadku = radkyPanelu(zdroj, bloky);
