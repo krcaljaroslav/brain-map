@@ -60,6 +60,8 @@ export interface VolbyMapy {
 	pozadujStrom?(cesta: string, duvod: 'rust' | 'klik', signal: AbortSignal): Promise<StromPoznamky>;
 	/** Pohled do jediné LRU bez změny pořadí. Index patří do vstupních dat. */
 	stromyVPameti?(): Iterable<readonly [number, StromPoznamky]>;
+	/** Před opětovným použitím rostoucího stromu mimo otevřený panel. */
+	platiStrom?(strom: StromPoznamky): boolean;
 	textNadpisu?(cesta: string, uzel: UzelPoznamky): string;
 	pripniStromy?(cesty: string[]): void;
 	novaDataStromu?(data: DataMapy): boolean;
@@ -115,8 +117,8 @@ export interface InstanceMapy {
 	otevriPoznamku(cesta: string, strom: StromPoznamky): boolean;
 	/** Zavře Note map a vrátí pohled a výběr z doby otevření (souřadnice vaultu jako bez Note map). */
 	zavriPoznamku(): void;
-	/** Živá přestavba otevřené Note map po změně poznámky; strom jiné poznámky se ignoruje. */
-	nastavStromPoznamky(strom: StromPoznamky): void;
+	/** Živá přestavba Note map. S K1 aktualizuje i výhonky a růst, včetně poslední změny při zavření panelu. */
+	nastavStromPoznamky(strom: StromPoznamky, k1?: number): void;
 	/** Vybere uzel podle zdrojového řádku a nepovinného sloupce (obojí od nuly).
 	 * Nad 2D panelem i při zadání sloupce v samostatné Note map hlásí výběr z textu a podle potřeby posune pohled.
 	 * Samostatná Note map bez sloupce zachovává tichý výběr řádku. */
@@ -1154,6 +1156,12 @@ function kresliStromy(c: CanvasRenderingContext2D) {
 	const drzet = new Set<number>();
 	const panel = typeof panelRustu !== 'undefined' ? panelRustu : null;
 	const cil = panel?.uzel ?? poznamka?.uzel;
+	if (volby.platiStrom) for (const [u, r] of rostouciStromy) {
+		if (r.strom && u !== cil && !volby.platiStrom(r.strom)) {
+			r.ridic.abort();
+			rostouciStromy.delete(u);
+		}
+	}
 	for (const u of kresleneSloty.keys()) {
 		if (!volby.pozadujStrom && (u !== cil || !panel?.strom)) continue;
 		const prahy = prahyPlatna[u]!, v = pohled.k * prahy.jednotka;
@@ -2119,14 +2127,56 @@ function zavriPoznamku(obnovit = true) {
 	if (!(obnovit && stav && pouzijStavPohledu(stav, false))) naplnPanel();
 	zneplatniStatiku();
 }
-function nastavStromPoznamky(strom: StromPoznamky) {
+function vyberPoEditaci(pred: StromPoznamky | null, strom: StromPoznamky, id: number) {
+	const uzel = pred?.uzly[id];
+	if (!pred || !uzel) return -1;
+	// Číslo uzlu může po smazání patřit sousedovi. Shodné nadpisy rozliší pořadí.
+	const shoda = (u: UzelPoznamky) => u.druh === uzel.druh && u.text === uzel.text;
+	let poradi = 0;
+	for (let i = 0; i < id; i++) if (shoda(pred.uzly[i])) poradi++;
+	for (const u of strom.uzly) if (shoda(u) && poradi-- === 0) return u.id;
+	return -1;
+}
+function nastavStromPoznamky(strom: StromPoznamky, k1?: number) {
+	// Živý text pluginu. Neměníme rozložení vaultu ani rozběhnutý let.
+	if (k1 !== undefined) {
+		if (zniceno || !strom?.uzly?.length || !Number.isInteger(k1) || k1 < 0) return;
+		// Při zavření panelu hostitel dokončí i odloženou změnu poslední klávesy.
+		const aktivni = panelRustu?.uzel ?? poznamka?.uzel;
+		const u = aktivni !== undefined && cesta[aktivni] === strom.cesta ? aktivni : cesta.indexOf(strom.cesta);
+		if (u < 0 || typ[u] !== 1 || bezDetailu.has(u)) return;
+		if (kostra[u] !== k1) vrstvaVyhonku.zaber = '';
+		kostra[u] = k1;
+		zneplatniStatiku();
+		const rust = rostouciStromy.get(u);
+		if (rust) {
+			rust.ridic.abort();
+			pouzijStromProRust(u, rust, strom);
+		}
+		if (panelRustu?.uzel === u) {
+			const id = panelRustu.vetev;
+			panelRustu.vetev = vyberPoEditaci(panelRustu.strom, strom, id);
+			panelRustu.strom = strom;
+			panelRustu.roz = geometrieProRust(u, strom).roz;
+			if (id >= 0) volby.vybranUzelPoznamky?.(strom.uzly[panelRustu.vetev] ?? null, 'text');
+			naplnPanel();
+			return;
+		}
+	}
 	if (!poznamka || !strom || strom.cesta !== poznamka.cesta || !Array.isArray(strom.uzly) || !strom.uzly.length) return;
 	if (maSeznamDetailu) strom = stromProMapu(poznamka.uzel, strom);
 	const n = strom.uzly.length;
+	if (k1 !== undefined && poznamka.vybranyUzel >= 0) {
+		poznamka.vybranyUzel = vyberPoEditaci(poznamka.strom, strom, poznamka.vybranyUzel);
+		volby.vybranUzelPoznamky?.(strom.uzly[poznamka.vybranyUzel] ?? null, 'text');
+	}
 	poznamka.strom = strom; poznamka.roz = rozlozNoteMap(strom);
 	poznamka.bodX = new Float64Array(n); poznamka.bodY = new Float64Array(n);
 	if (poznamka.vybranyUzel >= n) poznamka.vybranyUzel = -1;
-	if (pohled3dAktivni) pohled3d?.nastavStromPoznamky(strom, poznamka.roz);
+	if (pohled3dAktivni) {
+		pohled3d?.nastavStromPoznamky(strom, poznamka.roz);
+		if (k1 !== undefined) pohled3d?.vyberUzelPoznamky(poznamka.vybranyUzel);
+	}
 	naplnPanel();
 	volby.otevrenaPoznamka?.(strom);
 	pozadujSnimek();
@@ -2185,6 +2235,8 @@ function vyberRadek(radek: number, znak?: number) {
 		if (!panel?.strom) return;
 		vyberVetevPanelu(panel, nalez, -1, 'text');
 	}
+	// Psaní mění výběr i při příletu, ale nesmí převzít řízení kamery.
+	if (volby.vzhledObsidian && (let_ || pohled3dAktivni && pohled3d!.ladeni.leti)) return;
 	vyberZTextu = { strom, uzel: nalez };
 	ukazVyberZTextu();
 }
@@ -2381,6 +2433,21 @@ function vyberVetevPanelu(panel: PanelRustu, vetev: number, slot: number, zdroj?
 	if (panel.strom) volby.vybranUzelPoznamky?.(panel.strom.uzly[panel.vetev] ?? null, zdroj);
 	pozadujSnimek();
 }
+function cilPanelu(u: number, prahy = prahyRustu(u)) {
+	const k = kProTlacitko(u), [x0,y0,x1,y1] = volnaPlochaPoznamky(), s = meritkoZ(u);
+	let fx = (x0+x1)/2, fy = (y0+y1)/2;
+	// Při velkém f leží všechny začátky větví za okrajem. Přesuň první rozvětvení do volné plochy.
+	if (kostra[u] != null) {
+		const n = pocetSlotu(kostra[u]), delka = delkaKmene(prahy.cil, prahy, 1);
+		const kmene = Array.from({length: n}, (_, j) => kmenVyhonku(cesta[u], j, n, delka));
+		if (!kmene.some(b => Math.abs(b.dx) < (x1-x0)/2 && Math.abs(b.dy) < (y1-y0)/2)) {
+			fx -= kmene[0].dx; fy -= kmene[0].dy;
+		}
+	}
+	const x = sirka / 2 + (fx - sirka / 2) / s - px[u] * k;
+	const y = vyska / 2 + (fy - vyska / 2) / s - py[u] * k;
+	return { k, x, y };
+}
 function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
 	if (u < 0 || typ[u] !== 1 || pozastaveno || (!volby.pozadujStrom && !volby.nactiStrom)) return;
 	if (panelRustu?.uzel === u) {
@@ -2410,19 +2477,7 @@ function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
 	naplnPanel();
 	volby.nacitaPoznamku?.(cesta[u]);
 	if (letet) {
-		const k = kProTlacitko(u), [x0,y0,x1,y1] = volnaPlochaPoznamky(), s = meritkoZ(u);
-		let fx = (x0+x1)/2, fy = (y0+y1)/2;
-		// Při velkém f leží všechny začátky větví za okrajem. Přesuň první rozvětvení do volné plochy.
-		if (kostra[u] != null) {
-			const n = pocetSlotu(kostra[u]), delka = delkaKmene(prahy.cil, prahy, 1);
-			const kmene = Array.from({length: n}, (_, j) => kmenVyhonku(cesta[u], j, n, delka));
-			if (!kmene.some(b => Math.abs(b.dx) < (x1-x0)/2 && Math.abs(b.dy) < (y1-y0)/2)) {
-				fx -= kmene[0].dx; fy -= kmene[0].dy;
-			}
-		}
-		const x = sirka / 2 + (fx - sirka / 2) / s - px[u] * k;
-		const y = vyska / 2 + (fy - vyska / 2) / s - py[u] * k;
-		panel.letOtevreni = let_ = {od: {...pohled}, cil: {k,x,y}, start: performance.now(), trvani: TRVANI_PONORU,
+		panel.letOtevreni = let_ = {od: {...pohled}, cil: cilPanelu(u, prahy), start: performance.now(), trvani: TRVANI_PONORU,
 			kotva: [px[u],py[u]], maxLn: Math.log(MAX_POMER_SNIMKU), poTe: aktualizujCelek};
 	}
 	const ridic = new AbortController();
@@ -3209,6 +3264,11 @@ function prevezmiRozmer() {
 	if (zmenaRozlozeni) { zavislostiCache = null; kotva = null; prizpusobPohled(); }
 	const k = omezK(predchozi.k);
 	pohled = { k, x: sirka / 2 - stredX * k, y: vyska / 2 - stredY * k };
+	// Rozdělení listu může změnit rozestup i práh větví. Přepočítej také posun dlouhého kmene.
+	if (typeof volby !== 'undefined' && volby.vzhledObsidian && panelRustu?.letem && panelRustu.letOtevreni && !vyberZTextu) {
+		pohled = cilPanelu(panelRustu.uzel);
+		aktualizujCelek();
+	}
 	// Rozpracované gesto má souřadnice ze staré plochy a po resize by obnovený pohled přepsalo.
 	zrusDrzeni(); zrusGesto();
 	pohled3d?.obnovVelikost();

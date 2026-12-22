@@ -56,6 +56,16 @@ export function textyMapy(): TextyMapy { return TEXTY_MAPY_EN; }
 export const TEXTY_HISTORIE_EN = vychoziTextyHistorie('en');
 export function textyHistorie(): TextyHistorie { return TEXTY_HISTORIE_EN; }
 
+export function textyNoteMap(jazyk: string) {
+  return jazykWebu(jazyk) === 'cs'
+    ? { ...ceskeTextyNoteMap(), cteni: 'Poznámku se nepodařilo načíst.', otevreni: 'Editor poznámky se nepodařilo otevřít.',
+      zmenaPriUkladani: 'Během ukládání se text změnil. Editor zůstává otevřený.',
+      ulozeni: 'Poznámku se nepodařilo uložit. Editor zůstává otevřený.' }
+    : { ...vychoziTextyNoteMap(), cteni: 'Could not read the note.', otevreni: 'Could not open the note editor.',
+      zmenaPriUkladani: 'The note changed while saving. The editor remains open.',
+      ulozeni: 'Could not save the note. The editor remains open.' };
+}
+
 // Web (druhý vstup buildu web/, #22): jazyková větev společného slovníku podle jazyka prohlížeče, výchozí angličtina, čeština
 // pro cs. Plugin tyhle exporty nevolá: jeho jazyk určuje jen t(), textyMapy() a textyHistorie() výše.
 export type JazykWebu = 'en' | 'cs';

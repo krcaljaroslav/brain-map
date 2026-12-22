@@ -4,6 +4,8 @@
 // s jejím textem jen ke čtení. Rozložení, kreslení a ovládání mapy jsou celé v jádru.
 // V repu pluginu nesmí být nic o nasazení (cesta na disku, role, seznam složek): adresy se počítají relativně ke skriptu.
 import type { DataMapy } from '../src/adapter.ts';
+import { usekVetve } from '../src/jadro/poznamka/usek.ts';
+export { usekVetve };
 import { platneBezDetailu } from '../src/jadro/poznamka/rust.ts';
 import { jazykWebu, textyWebu, type TextyObaluWebu, type TextyWebu } from '../src/i18n.ts';
 import { vytvorMapu, type InstanceMapy } from '../src/jadro/mapa.ts';
@@ -817,21 +819,6 @@ export function uzlyRadku(dokument: Document, radek: RadekPanelu, od: number, po
 function viditelnyUsek(radek: RadekPanelu, od: number, po: number): boolean {
 	for (let i = od; i < po; i++) if (!(radek.priznaky[i] & MD_SKRYTE) && /\S/.test(radek.text[i])) return true;
 	return false;
-}
-
-/**
- * Úsek větve v řádcích souboru pro čárku panelu (ladeni1b): nadpis sahá až před další nadpis stejné nebo vyšší úrovně, jinak do
- * konce dokumentu, takže do úseku patří i oddělovač, prázdné řádky a bloky, které strom nenese; ostatní uzly radekOd..radekDo
- * (uzel s potomky). Vrací [od, do] včetně, nebo null u kořene.
- */
-export function usekVetve(strom: StromPoznamky, uzel: UzelPoznamky, pocetRadku: number): [number, number] | null {
-	if (uzel.druh === 'koren') return null;
-	if (uzel.druh !== 'nadpis') return [uzel.radekOd, Math.max(uzel.radekDo, uzel.vlastniDo)];
-	let konec = Math.max(pocetRadku - 1, uzel.radekDo, uzel.vlastniDo);
-	for (const dalsi of strom.uzly) {
-		if (dalsi.druh === 'nadpis' && dalsi.radekOd > uzel.radekOd && dalsi.uroven <= uzel.uroven && dalsi.radekOd - 1 < konec) konec = dalsi.radekOd - 1;
-	}
-	return [uzel.radekOd, konec];
 }
 
 // Mapa a panel čtou stejné exportované nadpisy a stejný rozbor Markdownu.

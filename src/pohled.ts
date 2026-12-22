@@ -1,10 +1,11 @@
-import { ItemView, Notice, Platform, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
+import { EditorPoznamky } from './editor-poznamky.ts';
+import { getLanguage, ItemView, Notice, Platform, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import { platnyStavPohledu, vytvorMapu, type InstanceMapy, type StavPohledu, type VolbyMapy } from './jadro/mapa.ts';
 import type { KostraPoznamek, Vysledek } from './kostra.ts';
 import type { DataMapy, Vazba } from './adapter.ts';
 import type { ZaznamGeometrie } from './diagnostika.ts';
 import { pripojProstorListu, type ProstorListu } from './prostor-listu.ts';
-import { t, textyMapy, textyHistorie } from './i18n.ts';
+import { t, textyMapy, textyHistorie, textyNoteMap } from './i18n.ts';
 
 export const TYP_POHLEDU = 'brain-map';
 const ODSTUP_KOSTRY_MS = 2000;
@@ -57,6 +58,8 @@ export function vazbyKeStejnemuStromu(stara: DataMapy, nova: DataMapy): Vazba[] 
 }
 
 export class MozekPohled extends ItemView {
+  private editor?: EditorPoznamky;
+  private readonly zEditoru = new Map<string, Vysledek>();
   private odpojKostru?: () => void;
   private odkladKostry?: ReturnType<typeof globalThis.setTimeout>;
   private readonly zachyceneUkazatele = new Set<number>();
@@ -95,7 +98,31 @@ export class MozekPohled extends ItemView {
     this.prostor = pripojProstorListu(this.contentEl, (cil, typ, fn, dalsi) => {
       this.registerDomEvent(cil as HTMLElement, typ as keyof HTMLElementEventMap, fn, dalsi);
     }, Platform.isMobile);
-    this.mapa = vytvorMapu(this.contentEl, this.data, { ...this.volbyMapy(), stavPohledu: this.stavKObnoveni });
+    const texty = textyNoteMap(getLanguage());
+    const editor = this.editor = new EditorPoznamky(this.app, this.leaf, texty, () => this.mapa, (cesta, soubor, k1) => {
+      const data = this.data;
+      if (!data?.kostra) return;
+      const i = editor.pamet.index(cesta);
+      if (i === undefined) return;
+      data.kostra[i] = k1;
+      this.zmenyKostry.delete(cesta);
+      this.zEditoru.set(cesta, { k1, mtime: soubor.stat.mtime, size: soubor.stat.size });
+    });
+    editor.pamet.nastavIndexy(this.data.nodes);
+    this.registerEvent(this.app.workspace.on('file-open', () => editor.kontrola()));
+    this.registerEvent(this.app.vault.on('delete', f => editor.smazano(f)));
+    this.mapa = vytvorMapu(this.contentEl, this.data, {
+      ...this.volbyMapy(), stavPohledu: this.stavKObnoveni, textyNoteMap: texty,
+      // Chybu čtení už ohlásil editor podle cesty, včetně souběžného kliku a růstu.
+      upozorni: zprava => { if (zprava !== texty.cteni) new Notice(zprava, 5000); },
+      pozadujStrom: (cesta, duvod, signal) => editor.nacti(cesta, duvod, signal),
+      stromyVPameti: () => editor.pamet.stromy(),
+      platiStrom: strom => editor.pamet.plati(strom),
+      pripniStromy: cesty => editor.pamet.pripni(cesty),
+      nacitaPoznamku: cesta => editor.nacita(cesta),
+      otevrenaPoznamka: strom => editor.panel(strom),
+      vybranUzelPoznamky: (uzel, zdroj) => editor.ukaz(uzel, zdroj),
+    });
     // Obě plátna zachytí ukazatel při pointerdown. Sledujeme i sevření dvěma prsty
     // a podržení před začátkem pohybu, kdy ještě není nastavená třída tahnu.
     this.registerDomEvent(this.contentEl, 'pointerdown', e => {
@@ -128,11 +155,14 @@ export class MozekPohled extends ItemView {
       if (okno) this.cekajiciZmena = { okno, id: okno.setTimeout(() => { this.cekajiciZmena = null; this.prestavVazby(); }, 300) };
     }));
     // skrytý list (jiná záložka, sbalený panel): nulovou plochu vidí jádro přes ResizeObserver, hostitel k tomu hlásí viditelnost listu
-    this.registerEvent(this.app.workspace.on('layout-change', () => this.hlasViditelnost()));
+    this.registerEvent(this.app.workspace.on('layout-change', () => { editor.kontrola(); this.hlasViditelnost(); }));
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.hlasViditelnost()));
   }
 
   async onClose(): Promise<void> {
+    this.editor?.zrus();
+    this.editor = undefined;
+    this.zEditoru.clear();
     this.zachyceneUkazatele.clear();
     this.odpojKostru?.();
     this.odpojKostru = undefined;
@@ -192,13 +222,15 @@ export class MozekPohled extends ItemView {
     // nastavData přeruší let a historii, zavře panel, nabídku i výsledky hledání.
     // Odstup měříme od skutečného překreslení, včetně konce krátkých běhů.
     const zbyva = this.posledniKostra + ODSTUP_KOSTRY_MS - performance.now();
-    if (zbyva > 0 || this.probihaInterakce(this.mapa.ladeni)) {
+    if (zbyva > 0 || this.editor?.pamet.panel || this.probihaInterakce(this.mapa.ladeni)) {
       this.odkladKostry = globalThis.setTimeout(() => this.promitniKostru(), zbyva > 0 ? Math.ceil(zbyva) : 200);
       return;
     }
     const { nodes, kostra } = this.data;
     const nova = kostra.map((k1, i) => {
       const cesta = nodes[i][4], zmena = this.zmenyKostry.get(cesta);
+      const editor = this.zEditoru.get(cesta);
+      if (editor && zmena && editor.mtime === zmena.mtime && editor.size === zmena.size) return k1;
       if (!zmena || zmena.k1 === k1) return k1;
       const stat = this.app.vault.getFileByPath(cesta)?.stat;
       return stat && stat.mtime === zmena.mtime && stat.size === zmena.size ? zmena.k1 : k1;
@@ -243,8 +275,11 @@ export class MozekPohled extends ItemView {
       return false;
     }
     this.zrusOdkladKostry();
+    this.editor?.pamet.nastavIndexy(nova.nodes);
+    this.zEditoru.clear();
     this.data = nova;
     this.plugin.kostraPoznamek?.dopln(nova);
+    this.editor?.obnov();
     this.mapa.nastavVolby({ [KLIC_SBALENE]: this.plugin.hodnotyMapy()[KLIC_SBALENE] });
     return true;
   }
@@ -269,7 +304,6 @@ export class MozekPohled extends ItemView {
     return {
       hodnoty: this.plugin.hodnotyMapy(),
       vzhledObsidian: true,
-      upozorni: (zprava) => { new Notice(zprava, 5000); },
       nactiVznik: () => {
         const nova = this.plugin.postavData();
         const podleCesty = new Map(nova.nodes.map((uzel, i) => [uzel[4], nova.vznik?.[i] ?? null]));

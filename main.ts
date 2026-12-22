@@ -1,3 +1,4 @@
+import { rozsireniEditoru } from './src/editor-poznamky.ts';
 import { diagnostikaVzniku } from './src/jadro/historie.ts';
 import { getAllTags, apiVersion, Notice, Platform, Plugin, TFile, normalizePath } from 'obsidian';
 import { KostraPoznamek, pocetVetvi } from './src/kostra.ts';
@@ -48,6 +49,7 @@ export default class MozekMapaPlugin extends Plugin {
     const { vault } = this.app;
     this.registerEvent(vault.on('delete', soubor => this.kostraPoznamek.zapomen(soubor.path, !(soubor instanceof TFile))));
     this.registerEvent(vault.on('rename', (soubor, stara) => this.kostraPoznamek.zapomen(stara, !(soubor instanceof TFile))));
+    this.registerEditorExtension(rozsireniEditoru);
     this.registerView(TYP_POHLEDU, (leaf) => new MozekPohled(leaf, this));
     this.addRibbonIcon('brain', t('nazevPohledu'), () => { void this.otevriMapu(); });
     this.addCommand({
