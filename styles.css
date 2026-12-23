@@ -302,3 +302,76 @@
 	/* V rolovací kartě zůstane seznam odkazů dosažitelný pod počítadly. */
 	.mozek-koren:not(.pohled-3d) .panel.s-notemap:not(.sbalena) .mozek-panel-menu { position: static; max-height: none; }
 }
+
+/* Text v listu telefonu. Spodní karta i překryv hostitele se měří vůči témuž kořeni. */
+.mozek-koren .obal-telefon {
+	--mez-dole: max(calc(var(--obal-vyska-karty, 0px) + var(--mozek-prekryv-dole, 0px)), var(--mozek-odsazeni-dole, 0px));
+	position: absolute; z-index: 3; left: 12px; top: 60px; right: 12px; bottom: calc(8px + var(--mez-dole));
+	display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
+	background: #0a0e1c; border: 1px solid var(--mozek-okraj); color: var(--mozek-text);
+}
+.mozek-koren .obal-telefon[hidden], .mozek-koren[data-cast-telefonu="map"] .obal-telefon { display: none; }
+.mozek-koren:not([data-cast-telefonu]) .obal-telefon, .mozek-koren[data-cast-telefonu="split"] .obal-telefon {
+	max-height: min(40%, max(88px, calc((100% - var(--mez-dole) - 68px) / 2)));
+}
+@container (min-width: 701px) {
+	.mozek-koren:not([data-cast-telefonu]) .obal-telefon { right: auto; width: 35%; max-height: none; bottom: calc(20px + var(--mez-dole)); }
+}
+.mozek-koren .obal-upravit { flex: none; align-self: flex-end; min-width: 44px; min-height: 44px; }
+.mozek-koren .obal-text {
+	flex: 1; min-height: 0; overflow: auto; overscroll-behavior-y: contain; user-select: text;
+	padding: 10px 12px; font-size: 13.5px; line-height: 1.5;
+}
+.mozek-koren .obal-text code { color: inherit; }
+/* Samostatné dávky s přesnou výškou i mimo výřez. Posun při doplňování drží panel. */
+.mozek-koren .obal-telefon .obal-text { overflow-anchor: none; }
+.mozek-koren .obal-telefon .obal-davka { contain: layout style; }
+/* Obsah panelu odpovídá web/index.html, shodu kontroluje validace-nm-editor.sh. */
+.mozek-koren .obal-text[hidden], .mozek-koren .obal-text-pozn[hidden] { display: none; }
+.mozek-koren .obal-text-nazev { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: #4df3ff; overflow-wrap: anywhere; }
+.mozek-koren .obal-text-pozn { margin: 0 0 8px; font-size: 12.5px; font-style: italic; color: #9fb0d8; }
+.mozek-koren .obal-text .radek { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px 6px; border-radius: 6px; }
+.mozek-koren .obal-text .radek.nadpis { font-weight: 600; color: #f2f6ff; }
+.mozek-koren .obal-text .radek.odstup { margin-top: 0.6em; }
+/* Markdown v panelu (ladeni2): syntaxe zůstává v DOM ve skrytých úsecích (textContent bloku = řádek zdroje), vidět je vykreslený
+   tvar. Odsazení seznamů a citací jde paddingem, levá hrana bloku zůstává na místě čárky úseku; pruh citace je tlumený (ne čárka). */
+.mozek-koren .obal-text .radek { position: relative; }
+.mozek-koren .obal-text .md-skryte { display: none; }
+.mozek-koren .obal-text .radek.h1 { font-size: 1.3em; }
+.mozek-koren .obal-text .radek.h2 { font-size: 1.18em; }
+.mozek-koren .obal-text .radek.h3 { font-size: 1.08em; }
+.mozek-koren .obal-text .radek.h5 { font-size: 0.95em; }
+.mozek-koren .obal-text .radek.h6 { font-size: 0.9em; color: #c8d2ee; }
+.mozek-koren .obal-text strong { font-weight: 700; color: #f2f6ff; }
+.mozek-koren .obal-text code, .mozek-koren .obal-text .radek.kod { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.92em; }
+.mozek-koren .obal-text code { padding: 0 3px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); }
+.mozek-koren .obal-text mark { color: inherit; background: rgba(255, 209, 102, 0.28); border-radius: 3px; }
+.mozek-koren .obal-text .md-odkaz { color: #8fd3ff; text-decoration: underline; text-decoration-color: rgba(143, 211, 255, 0.45); text-underline-offset: 2px; }
+.mozek-koren .obal-text .radek.odrazka, .mozek-koren .obal-text .radek.pokracovani { padding-left: calc(6px + 1.15em + var(--md-uroven, 0) * 1.25em); }
+.mozek-koren .obal-text .radek.cislovany { padding-left: calc(6px + 1.9em + var(--md-uroven, 0) * 1.25em); }
+/* číslo položky spočtené podle seznamu a úrovně (--md-cislo, řetězec CSS), značka zdroje je skrytá */
+.mozek-koren .obal-text .radek.cislovany::before { content: var(--md-cislo, ""); position: absolute; left: calc(6px + var(--md-uroven, 0) * 1.25em); color: #8e9bc4; font-variant-numeric: tabular-nums; }
+.mozek-koren .obal-text .radek.odrazka::before { content: "•"; position: absolute; left: calc(6px + 0.2em + var(--md-uroven, 0) * 1.25em); color: #8e9bc4; }
+.mozek-koren .obal-text .radek.odrazka.ukol::before { content: "☐"; left: calc(6px + var(--md-uroven, 0) * 1.25em); }
+.mozek-koren .obal-text .radek.odrazka.hotovo::before { content: "☑"; left: calc(6px + var(--md-uroven, 0) * 1.25em); color: #7cff6b; }
+.mozek-koren .obal-text .radek.hotovo { color: #9fb0d8; }
+.mozek-koren .obal-text .radek.citace { color: #c3cdea; box-shadow: inset 2px 0 0 rgba(160, 175, 210, 0.4); padding-left: calc(12px + (var(--md-uroven, 1) - 1) * 0.9em); }
+.mozek-koren .obal-text .radek.citace.odrazka, .mozek-koren .obal-text .radek.citace.pokracovani { padding-left: calc(12px + 1.15em + var(--md-uroven, 1) * 1.25em); }
+.mozek-koren .obal-text .radek.citace.odrazka::before { left: calc(12px + 0.2em + var(--md-uroven, 1) * 1.25em); }
+.mozek-koren .obal-text .radek.citace.cislovany { padding-left: calc(12px + 1.9em + var(--md-uroven, 1) * 1.25em); }
+.mozek-koren .obal-text .radek.citace.cislovany::before { left: calc(12px + var(--md-uroven, 1) * 1.25em); }
+.mozek-koren .obal-text .radek.kod { white-space: pre-wrap; border-radius: 0; background: rgba(255, 255, 255, 0.05); }
+.mozek-koren .obal-text .radek.plot { height: 6px; padding: 0 6px; background: rgba(255, 255, 255, 0.05); }
+/* blok kódu v položce seznamu: odsazený s položkou (v citaci drží odsazení pravidlo citace) */
+.mozek-koren .obal-text .radek.kod:not(.citace), .mozek-koren .obal-text .radek.plot:not(.citace) { padding-left: calc(6px + var(--md-uroven, 0) * 1.25em); }
+/* první řádek položky jako odsazený kód (k4): místo na značku nebo číslo položky */
+.mozek-koren .obal-text .radek.kod.odrazka:not(.citace) { padding-left: calc(6px + 1.15em + var(--md-uroven, 0) * 1.25em); }
+.mozek-koren .obal-text .radek.kod.cislovany:not(.citace) { padding-left: calc(6px + 1.9em + var(--md-uroven, 0) * 1.25em); }
+.mozek-koren .obal-text .radek.cara { height: 14px; padding: 0 6px; }
+.mozek-koren .obal-text .radek.cara::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; border-top: 1px solid rgba(140, 170, 255, 0.35); }
+.mozek-koren .obal-text .radek.podtrzeni { height: 0; padding: 0; overflow: hidden; }
+.mozek-koren .obal-text-telo { position: relative; }
+.mozek-koren .obal-text .radek.vybrany { background: rgba(77, 243, 255, 0.28); color: #ffffff; }
+.mozek-koren .obal-text .vybrana-cast { background: rgba(77, 243, 255, 0.28); color: #ffffff; border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.mozek-koren .obal-text-carka { position: absolute; left: 0; width: 3px; border-radius: 2px; background: #4df3ff; pointer-events: none; }
+.mozek-koren .obal-text-carka[hidden] { display: none; }

@@ -1,4 +1,4 @@
-import { editorInfoField, MarkdownView, Notice, Platform, type App, type Editor, type TFile, type WorkspaceLeaf } from 'obsidian';
+import { editorInfoField, MarkdownView, Notice, Platform, type App, type Editor, TFile, type WorkspaceLeaf } from 'obsidian';
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import type { ChangeDesc, Text } from '@codemirror/state';
 import type { StromPoznamky, UzelPoznamky } from './jadro/poznamka/strom.ts';
@@ -61,6 +61,7 @@ export class EditorPoznamky {
   readonly pamet: PametStromu;
   usek: [number, number] | null = null;
   private par?: Par;
+  private souborTelefonu: TFile | null = null;
   private strom?: StromPoznamky;
   private vyber: UzelPoznamky | null = null;
   private odklad?: ReturnType<typeof globalThis.setTimeout>;
@@ -76,7 +77,7 @@ export class EditorPoznamky {
     private readonly texty: ReturnType<typeof textyNoteMap>,
     private readonly mapa: () => InstanceMapy | null,
     private readonly kostra: (cesta: string, soubor: TFile, k1: number) => void) {
-    this.pamet = new PametStromu(app.vault, texty.cteni);
+    this.pamet = new PametStromu(app.vault, texty.cteni, Platform.isPhone);
   }
 
   private souhlasi(p: Par) {
@@ -87,8 +88,13 @@ export class EditorPoznamky {
     if (this.par && !this.souhlasi(this.par)) this.ztratList();
   }
 
+  // Mapa drží původní klíč snímku, Upravit potřebuje aktuální cestu.
+  get cestaTelefonu() { return this.souborTelefonu?.path; }
+
   smazano(soubor: unknown) {
-    if (this.par && this.par.soubor === soubor) {
+    if (this.par ? this.par.soubor === soubor
+      : Platform.isPhone && soubor instanceof TFile && soubor === this.souborTelefonu) {
+      if (!this.par && this.pamet.panel) this.pamet.zapomen(this.pamet.panel);
       new Notice(this.texty.zmizela);
       this.ztratList();
     }
@@ -128,6 +134,7 @@ export class EditorPoznamky {
   }
 
   nacita(cesta: string) {
+    if (Platform.isPhone) this.souborTelefonu = this.app.vault.getFileByPath(cesta);
     this.pamet.panel = cesta;
     this.poradi++;
   }
@@ -135,7 +142,8 @@ export class EditorPoznamky {
   panel(strom: StromPoznamky | null) {
     if (this.zruseno) return;
     this.pamet.panel = strom?.cesta ?? null;
-    // D2b připojí Text na telefonu bez dělení listu.
+    // Pohled připojuje Text na telefonu bez dělení listu.
+    this.souborTelefonu = Platform.isPhone && strom ? this.pamet.souborStromu(strom) : null;
     if (Platform.isPhone) return;
     if (strom && strom === this.strom) return;
     this.poZapisu = undefined;
@@ -219,6 +227,7 @@ export class EditorPoznamky {
   }
 
   zrus() {
+    this.souborTelefonu = null;
     this.zruseno = true;
     this.poradi++;
     this.odpoj();

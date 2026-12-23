@@ -1,6 +1,6 @@
 import type { TFile, Vault } from 'obsidian';
-import { sestavStrom, type StromPoznamky } from './jadro/poznamka/strom.ts';
-import { parsujPoznamku } from './jadro/poznamka/parser.ts';
+import { sestavStrom, type PoziceMD, type StromPoznamky } from './jadro/poznamka/strom.ts';
+import { konecHlavicky, parsujPoznamku } from './jadro/poznamka/parser.ts';
 import type { DataMapy } from './adapter.ts';
 
 interface Verze {
@@ -30,13 +30,28 @@ export class PametStromu {
   panel: string | null = null;
   private indexy = new Map<string, number>();
 
-  constructor(private readonly vault: Vault, private readonly chyba: string) {}
+  // I strom mimo LRU může být na plátně. Obsah patří k jeho přesné verzi, nikoli k cestě.
+  private readonly zdroje = new WeakMap<StromPoznamky, { text: string; pozice: PoziceMD }>();
+
+  constructor(private readonly vault: Vault, private readonly chyba: string, private readonly proPanel = false) {}
+
+  obsahPanelu(strom: StromPoznamky) {
+    const zdroj = this.zdroje.get(strom);
+    if (!zdroj) return;
+    const text = zdroj.text.split('\n');
+    // Pozice stromu i editoru se počítají od prvního řádku souboru.
+    text.fill('', 0, konecHlavicky(text) + 1);
+    return { text, pozice: zdroj.pozice, jenNadpisy: false };
+  }
 
   nastavIndexy(nodes: DataMapy['nodes']) {
     this.indexy = new Map(nodes.map((n, i) => [n[4], i]));
   }
 
   index(cesta: string) { return this.indexy.get(cesta); }
+
+  // Po přejmenování může na původní cestě ležet jiná poznámka.
+  souborStromu(strom: StromPoznamky) { return this.verze.get(strom)?.soubor ?? null; }
 
   plati(strom: StromPoznamky) {
     const v = this.verze.get(strom);
@@ -75,7 +90,13 @@ export class PametStromu {
     const text = vstup.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
     const p = this.lru.get(cesta);
     const shoda = p && stejnaVerze(p, soubor) && p.text === text;
-    const strom = shoda ? p.strom : sestavStrom(text, parsujPoznamku(text), { cesta });
+    let strom: StromPoznamky;
+    if (shoda) strom = p.strom;
+    else {
+      const pozice = parsujPoznamku(text);
+      strom = sestavStrom(text, pozice, { cesta });
+      if (this.proPanel) this.zdroje.set(strom, { text, pozice });
+    }
     const bajty = shoda ? p.bajty : new TextEncoder().encode(text).length;
     const verze = { soubor, mtime: soubor.stat.mtime, size: soubor.stat.size };
     this.verze.set(strom, verze);

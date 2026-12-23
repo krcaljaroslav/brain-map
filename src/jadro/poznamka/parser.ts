@@ -306,11 +306,15 @@ function rozbor(radky: string[], posun: number): PoziceMD {
 	return p;
 }
 
+export function konecHlavicky(radky: readonly string[]): number {
+	return /^\ufeff?---[ \t]*$/.test(radky[0]) ? radky.findIndex((r, i) => i > 0 && /^---[ \t]*$/.test(r)) : -1;
+}
+
 /** Celý soubor. Frontmatter se poznává jen před projekcí, na začátku zdroje. */
 export function parsujPoznamku(text: string): PoziceMD {
 	const radky = text.replace(/\r\n?/g, '\n').replace(/\0/g, '\ufffd').split('\n');
 	if (radky[radky.length - 1] === '') radky.pop();
-	const konec = /^\ufeff?---[ \t]*$/.test(radky[0]) ? radky.findIndex((r, i) => i > 0 && /^---[ \t]*$/.test(r)) : -1;
+	const konec = konecHlavicky(radky);
 	return rozbor(radky.slice(konec + 1), konec + 1);
 }
 

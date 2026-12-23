@@ -1,10 +1,12 @@
+import { vytvorPanelTextu } from './panel-textu.ts';
+import { vytvorPrvek } from './dom-prvky.ts';
 import { EditorPoznamky } from './editor-poznamky.ts';
 import { getLanguage, ItemView, Notice, Platform, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import { platnyStavPohledu, vytvorMapu, type InstanceMapy, type StavPohledu, type VolbyMapy } from './jadro/mapa.ts';
 import type { KostraPoznamek, Vysledek } from './kostra.ts';
 import type { DataMapy, Vazba } from './adapter.ts';
 import type { ZaznamGeometrie } from './diagnostika.ts';
-import { pripojProstorListu, type ProstorListu } from './prostor-listu.ts';
+import { PROMENNA_ODSAZENI, PROMENNA_PREKRYVU, pripojProstorListu, type ProstorListu } from './prostor-listu.ts';
 import { t, textyMapy, textyHistorie, textyNoteMap } from './i18n.ts';
 
 export const TYP_POHLEDU = 'brain-map';
@@ -29,14 +31,16 @@ export interface PluginProPohled {
  * tlačítko Zpět Obsidianu (historie listu znovu otevře pohled a getState/setState vrátí pohled i výběr, P6). Ne getLeaf(false): ten vrací
  * aktivní navigovatelný list, ne nutně mapu . Bez listu mapy i mobil otevře nový list.
  */
-export async function otevriPoznamku(app: App, cesta: string, listMapy: WorkspaceLeaf | null = null): Promise<boolean> {
+export async function otevriPoznamku(app: App, cesta: string, listMapy: WorkspaceLeaf | null = null, radek?: number): Promise<boolean> {
   const soubor = app.vault.getAbstractFileByPath(cesta);
   if (!(soubor instanceof TFile)) {
     new Notice(t('souborChybi', { cesta }));
     return false;
   }
-  if (Platform.isMobile && listMapy) await listMapy.openFile(soubor);
-  else await app.workspace.getLeaf('tab').openFile(soubor);
+  if (Platform.isMobile && listMapy) {
+    if (radek === undefined) await listMapy.openFile(soubor);
+    else await listMapy.openFile(soubor, { state: { mode: 'source', source: true }, eState: { line: radek } });
+  } else await app.workspace.getLeaf('tab').openFile(soubor);
   return true;
 }
 
@@ -58,6 +62,7 @@ export function vazbyKeStejnemuStromu(stara: DataMapy, nova: DataMapy): Vazba[] 
 }
 
 export class MozekPohled extends ItemView {
+  private odpojText?: () => void;
   private editor?: EditorPoznamky;
   private readonly zEditoru = new Map<string, Vysledek>();
   private odpojKostru?: () => void;
@@ -111,6 +116,8 @@ export class MozekPohled extends ItemView {
     editor.pamet.nastavIndexy(this.data.nodes);
     this.registerEvent(this.app.workspace.on('file-open', () => editor.kontrola()));
     this.registerEvent(this.app.vault.on('delete', f => editor.smazano(f)));
+    const dokument = this.contentEl.ownerDocument;
+    const telefon = Platform.isPhone && dokument.defaultView ? this.textTelefonu(editor, texty) : null;
     this.mapa = vytvorMapu(this.contentEl, this.data, {
       ...this.volbyMapy(), stavPohledu: this.stavKObnoveni, textyNoteMap: texty,
       // Chybu čtení už ohlásil editor podle cesty, včetně souběžného kliku a růstu.
@@ -119,10 +126,13 @@ export class MozekPohled extends ItemView {
       stromyVPameti: () => editor.pamet.stromy(),
       platiStrom: strom => editor.pamet.plati(strom),
       pripniStromy: cesty => editor.pamet.pripni(cesty),
-      nacitaPoznamku: cesta => editor.nacita(cesta),
-      otevrenaPoznamka: strom => editor.panel(strom),
-      vybranUzelPoznamky: (uzel, zdroj) => editor.ukaz(uzel, zdroj),
+      ...(telefon?.volby ?? {
+        nacitaPoznamku: cesta => editor.nacita(cesta),
+        otevrenaPoznamka: strom => editor.panel(strom),
+        vybranUzelPoznamky: (uzel, zdroj) => editor.ukaz(uzel, zdroj),
+      }),
     });
+    telefon?.pripoj();
     // Obě plátna zachytí ukazatel při pointerdown. Sledujeme i sevření dvěma prsty
     // a podržení před začátkem pohybu, kdy ještě není nastavená třída tahnu.
     this.registerDomEvent(this.contentEl, 'pointerdown', e => {
@@ -160,6 +170,8 @@ export class MozekPohled extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.odpojText?.();
+    this.odpojText = undefined;
     this.editor?.zrus();
     this.editor = undefined;
     this.zEditoru.clear();
@@ -195,6 +207,105 @@ export class MozekPohled extends ItemView {
     await super.setState(state, result);
     if (this.mapa) { this.stavKObnoveni = null; this.mapa.obnovPohled(state); }
     else this.stavKObnoveni = state;
+  }
+
+  private textTelefonu(editor: EditorPoznamky, texty: ReturnType<typeof textyNoteMap>) {
+    const dokument = this.contentEl.ownerDocument;
+    const panel = vytvorPanelTextu(dokument, { ...texty, jenNadpisy: '' }, (r, z) => this.mapa?.vyberRadek(r, z), true);
+    const obal = vytvorPrvek(dokument, 'div'), upravit = vytvorPrvek(dokument, 'button');
+    obal.className = 'obal-telefon';
+    obal.hidden = true;
+    upravit.className = 'tlacitko obal-upravit';
+    upravit.type = 'button';
+    upravit.textContent = texty.upravit;
+    obal.append(upravit, panel.prvek);
+    let radek = 0;
+    const otevri = () => {
+      const cesta = editor.cestaTelefonu;
+      if (!cesta || upravit.disabled) return;
+      void otevriPoznamku(this.app, cesta, this.leaf, radek).catch(() => new Notice(texty.otevreni));
+    };
+    upravit.addEventListener('click', otevri);
+
+    // Karta mění výšku i bez změny rozměru listu (výběr větve, sbalení).
+    let koren: HTMLElement | null = null, karta: HTMLElement | null = null;
+    const ramKarty = () => karta && !karta.hidden ? karta.getBoundingClientRect() : null;
+    // Překryv hostitele se mění i bez resize karty. Přičte ho přímo CSS.
+    const odsad = () => obal.style.setProperty('--obal-vyska-karty', (ramKarty()?.height ?? 0) + 'px');
+    const Observer = dokument.defaultView?.ResizeObserver;
+    const pozorovatel = Observer && new Observer(odsad);
+    this.odpojText = () => {
+      pozorovatel?.disconnect();
+      upravit.removeEventListener('click', otevri);
+      panel.zrus();
+      obal.remove();
+    };
+    const volby: VolbyMapy = {
+      castTelefonu: cast => {
+        if (cast) panel.prvek.dataset.castTelefonu = cast;
+        else delete panel.prvek.dataset.castTelefonu;
+        odsad();
+      },
+      nacitaPoznamku: cesta => {
+        editor.nacita(cesta);
+        radek = 0;
+        upravit.disabled = true;
+        panel.nacita(cesta);
+        obal.hidden = false;
+        odsad();
+      },
+      otevrenaPoznamka: strom => {
+        editor.panel(strom);
+        radek = 0;
+        const obsah = strom && editor.pamet.obsahPanelu(strom);
+        if (!strom || !obsah) {
+          upravit.disabled = true;
+          panel.skryj();
+          obal.hidden = true;
+          return;
+        }
+        upravit.disabled = false;
+        obal.hidden = false;
+        panel.ukaz(strom, obsah);
+        odsad();
+      },
+      vybranUzelPoznamky: (uzel, zdroj) => {
+        radek = uzel?.radekOd ?? 0;
+        odsad();
+        panel.vyber(uzel, zdroj !== 'text');
+      },
+      zakrytoNoteMap: () => {
+        if (!koren || obal.hidden) return null;
+        const plocha = koren.getBoundingClientRect(), cast = panel.prvek.dataset.castTelefonu;
+        const horni = cast === 'text' || cast === 'map' ? koren.querySelector('.notemap-casti') : obal;
+        const ram = horni?.getBoundingClientRect();
+        const spodni = ramKarty();
+        const styl = dokument.defaultView?.getComputedStyle?.(koren);
+        const okraj = (nazev: string) => parseFloat(styl?.getPropertyValue(nazev) ?? '') || 0;
+        const dole = Math.max(okraj(PROMENNA_PREKRYVU), okraj(PROMENNA_ODSAZENI),
+          spodni?.height ? plocha.bottom - spodni.top + 8 : 0);
+        if (!cast && ram && ram.width < plocha.width / 2) {
+          let nahore = ram.top - plocha.top;
+          for (const trida of ['.lista', '.hledani', '.vysledky']) {
+            const prvek = koren.querySelector(trida);
+            if (!prvek || dokument.defaultView?.getComputedStyle?.(prvek).visibility === 'hidden') continue;
+            const oblast = prvek.getBoundingClientRect();
+            if (oblast.height) nahore = Math.max(nahore, oblast.bottom - plocha.top + 8);
+          }
+          return { vlevo: ram.right - plocha.left + 8, nahore, dole };
+        }
+        return { nahore: ram ? ram.bottom - plocha.top + 8 : 0, dole };
+      },
+    };
+    return { volby, pripoj: () => {
+      koren = this.contentEl.querySelector('.mozek-koren');
+      if (!koren) return;
+      koren.append(obal);
+      karta = koren.querySelector('.panel');
+      pozorovatel?.observe(koren);
+      if (karta) pozorovatel?.observe(karta);
+      odsad();
+    } };
   }
 
   private zrusCekajiciZmenu(): void {
