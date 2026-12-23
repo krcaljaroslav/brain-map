@@ -375,3 +375,19 @@
 .mozek-koren .obal-text .vybrana-cast { background: rgba(77, 243, 255, 0.28); color: #ffffff; border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .mozek-koren .obal-text-carka { position: absolute; left: 0; width: 3px; border-radius: 2px; background: #4df3ff; pointer-events: none; }
 .mozek-koren .obal-text-carka[hidden] { display: none; }
+
+.mozek-koren .obal-telefon .obal-nahled {
+  display: inline-flex;
+  width: min(160px, 100%);
+  height: 120px;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+.mozek-koren .obal-telefon .obal-nahled canvas {
+  position: static;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}

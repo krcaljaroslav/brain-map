@@ -407,7 +407,7 @@ function inlineMarkdown(t: string, od: number, po: number, p: Uint8Array): void 
 }
 
 /** Řádek panelu: vykreslený text (zástupná vložení), mapa a skryté části vložení (zastupneVlozeniSMapou) a příznaky Markdownu po znacích. */
-export interface RadekPanelu { text: string; mapa: number[]; skryte: (SymbolVlozeni | null)[]; priznaky: Uint8Array }
+export interface RadekPanelu { text: string; mapa: number[]; skryte: (SymbolVlozeni | null)[]; priznaky: Uint8Array; nahledy?: Map<number, HTMLElement> }
 // základ řádku: blok kódu doslova (vložení ani jiné náhrady, zdrojové sloupce beze změny), jinak se zástupnými vloženími; skrytý
 // začátek a konec bloku; [od, po) = viditelná část pro inline Markdown
 function zakladRadku(zdroj: string, blok: BlokMD, kod?: readonly [number, number][]): { radek: RadekPanelu; od: number; po: number } {
@@ -487,9 +487,11 @@ function* krokyRadku(radky: readonly string[], bloky: readonly (BlokMD | null)[]
 export function uzlyRadku(dokument: Document, radek: RadekPanelu, od: number, po: number): Node[] {
 	const uzly: Node[] = [];
 	for (let i = Math.max(0, od), konec = Math.min(po, radek.text.length); i < konec;) {
+		const obrazek = radek.nahledy?.get(i);
+		if (obrazek) { uzly.push(obrazek); i += '🖼'.length; continue; }
 		const f = radek.priznaky[i];
 		let j = i + 1;
-		while (j < konec && radek.priznaky[j] === f) j++;
+		while (j < konec && radek.priznaky[j] === f && !radek.nahledy?.has(j)) j++;
 		let uzel: Node = dokument.createTextNode(radek.text.slice(i, j));
 		const obal = (znacka: 'code' | 'em' | 'strong' | 's' | 'mark' | 'span', trida?: string) => { const prvek = vytvorPrvek(dokument, znacka); if (trida) prvek.className = trida; prvek.append(uzel); uzel = prvek; };
 		if (f & MD_KOD) obal('code');
@@ -670,11 +672,12 @@ function* pripravDavku(zdroj: string[], bloky: (BlokMD | null)[], od: number, po
 
 /**
  * Levý panel s textem otevřené poznámky jen ke čtení (B4): neprázdné řádky souboru obsahu, každý jako jeden blok vykresleného
- * Markdownu (blokyMarkdownu, uzlyRadku - textové uzly, žádné HTML ze zdroje, ladeni2), vložení zástupně. Výběr uzlu v mapě zvýrazní jeho řádky (radekOd..vlastniDo), u věty jen její znakový rozsah (znakOd na radekOd až
+ * Markdownu (blokyMarkdownu, uzlyRadku - textové uzly, žádné HTML ze zdroje, ladeni2), vložení zástupně nebo s náhledem hostitele. Výběr uzlu v mapě zvýrazní jeho řádky (radekOd..vlastniDo), u věty jen její znakový rozsah (znakOd na radekOd až
  * znakDo na radekDo, části řádku jako span přes textContent); svislá čárka vlevo ohraničí celý úsek větve (usekVetve, u věty jen
  * výšku věty) a panel odroluje tak, aby první řádek uzlu byl nahoře (ladeni1); zavření Note map panel skryje a zahodí text.
  */
-export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRadek?: (radek: number, znak: number) => void, telefon = false) {
+export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRadek?: (radek: number, znak: number) => void, telefon = false,
+	nahledy?: (r: number, rozbor: RadekPanelu) => Map<number, HTMLElement>) {
 	const panel = vytvorPrvek(dokument, 'aside'), nazev = vytvorPrvek(dokument, 'h2'), poznamka = vytvorPrvek(dokument, 'p'), telo = vytvorPrvek(dokument, 'div');
 	panel.className = 'obal-text'; panel.hidden = true; panel.setAttribute('aria-label', texty.panelTextu);
 	nazev.className = 'obal-text-nazev';
@@ -688,6 +691,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 	let rozdelene: number[] = [];
 	const podsvicene = new Set<HTMLElement>();
 	let usek: [HTMLElement, HTMLElement] | null = null, strom: StromPoznamky | null = null, pocetRadku = 0;
+	let posledniPosun = 0, poZobrazeni = 0;
 	const odpojit: (() => void)[] = [];
 	if (vyberRadek) {
 		function sleduj<K extends keyof HTMLElementEventMap>(cil: HTMLElement, typ: K, fn: (e: HTMLElementEventMap[K]) => void) {
@@ -702,7 +706,10 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 			if (stisk?.id === e.pointerId && Math.hypot(e.clientX - stisk.x, e.clientY - stisk.y) > 5) stisk = null;
 		});
 		sleduj(telo, 'pointercancel', () => { stisk = null; });
-		sleduj(panel, 'scroll', () => { if (stisk && panel.scrollTop !== stisk.scroll) stisk = null; });
+		sleduj(panel, 'scroll', () => {
+			if (stisk && panel.scrollTop !== stisk.scroll) stisk = null;
+			if (telefon && panel.clientHeight) posledniPosun = panel.scrollTop;
+		});
 		sleduj(telo, 'click', e => {
 			const pred = stisk;
 			stisk = null;
@@ -712,7 +719,9 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 			if (!prvek || prvek.matches('.cara, .plot, .podtrzeni')) return;
 			for (const [r, radek] of radky) {
 				if (radek !== prvek) continue;
-				const rozbor = rozbory.get(r), i = kliknutyZnak(dokument, radek, e.clientX, e.clientY);
+				const rozbor = rozbory.get(r);
+				const nahled = rozbor?.nahledy && [...rozbor.nahledy].find(([, misto]) => misto.contains(e.target as Node));
+				const i = nahled?.[0] ?? kliknutyZnak(dokument, radek, e.clientX, e.clientY);
 				if (!rozbor || i === null || (rozbor.priznaky[i] & MD_SKRYTE)) return;
 				const znak = zdrojovyZnak(rozbor, i);
 				if (znak >= 0) vyberRadek(r, znak);
@@ -729,7 +738,13 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 	};
 	// šířka panelu se mění s oknem (zalomení řádků): čárku přepočítat
 	const OknoObserver = dokument.defaultView?.ResizeObserver;
-	const pozorovatel = OknoObserver && new OknoObserver(umistiCarku);
+	const pozorovatel = OknoObserver && new OknoObserver(() => {
+		if (poZobrazeni && panel.clientHeight && !panel.hasAttribute('aria-busy')) {
+			panel.scrollTop = poZobrazeni;
+			poZobrazeni = 0;
+		}
+		umistiCarku();
+	});
 	pozorovatel?.observe(telo);
 	// řádek zpět na celý text (po výběru věty)
 	const obnov = () => {
@@ -798,13 +813,46 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 	const okno = dokument.defaultView;
 	let snimek: number | undefined;
 	let vybrany: UzelPoznamky | null = null, kotva: number | null = null;
+	let cteny: { radek: number; posun: number } | null = null;
+	// Při výměně textu začít dávkou se čteným řádkem. Předchozí dávky pak
+	// využijí stejnou kompenzaci výšky jako po ručním posunu.
+	const mistoCteni = (zdroj: string[]) => {
+		if (!panel.scrollTop) return null;
+		const vrch = panel.getBoundingClientRect().top + panel.clientTop;
+		const cisla = [...radky.keys()].sort((a,b) => a-b);
+		let od = 0, po = cisla.length;
+		while (od < po) {
+			const i = (od+po) >>> 1;
+			if (radky.get(cisla[i])!.getBoundingClientRect().bottom <= vrch) od = i+1;
+			else po = i;
+		}
+		const r = cisla[od];
+		if (r === undefined) return null;
+		const text = surove.get(r)!;
+		let cil = Math.min(r, zdroj.length-1);
+		if (zdroj[cil] !== text) {
+			const pred = zdroj.lastIndexOf(text, cil), za = zdroj.indexOf(text, cil);
+			if (pred >= 0 || za >= 0) cil = za < 0 || (pred >= 0 && cil-pred <= za-cil) ? pred : za;
+		}
+		return { radek: cil, posun: radky.get(r)!.getBoundingClientRect().top - vrch };
+	};
+	const vratPosun = () => {
+		if (!cteny) return;
+		const radek = radky.get(cteny.radek);
+		if (!radek) return;
+		const cil = panel.scrollTop + radek.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.clientTop - cteny.posun;
+		panel.scrollTop = cil;
+		// Dávka sama může být nižší než panel, počkáme na sousední řádky.
+		if (Math.abs(panel.scrollTop - cil) <= 1) cteny = null;
+	};
 	const zastav = () => {
 		if (snimek !== undefined) {
 			okno?.cancelAnimationFrame(snimek);
 			snimek = undefined;
 			panel.removeAttribute('aria-busy');
 		}
-		vybrany = null; kotva = null;
+		vybrany = null; kotva = null; cteny = null;
+		posledniPosun = poZobrazeni = 0;
 	};
 	const vyprazdni = () => {
 		telo.replaceChildren();
@@ -832,7 +880,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 			if (r % 256 === 255) yield;
 		}
 		while (cekaji.size) {
-			const cil = Math.floor((vybrany?.radekOd ?? zacatek) / velikost) * velikost;
+			const cil = Math.floor((cteny?.radek ?? vybrany?.radekOd ?? zacatek) / velikost) * velikost;
 			const od = cekaji.has(cil) ? cil : cekaji.has(cil + velikost) ? cil + velikost : cekaji.keys().next().value!;
 			const po = Math.min(zdroj.length, od + velikost), obal = cekaji.get(od)!;
 			cekaji.delete(od);
@@ -847,6 +895,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 				if (typeof text !== 'string' || !text.trim()) continue;
 				const blok = bloky[r], rozbor = nouze ? { ...doslovne(text), priznaky: new Uint8Array(text.length) } : hotove.get(r);
 				if (!rozbor) continue;
+				if (nahledy && !nouze && text.includes('![')) rozbor.nahledy = nahledy(r, rozbor);
 				const radek = vytvorPrvek(dokument, 'div');
 				radek.className = !blok ? 'radek' : ['radek', ...blok.tridy].join(' ');
 				if (blok?.uroven) radek.style.setProperty('--md-uroven', String(blok.uroven));
@@ -861,6 +910,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 			if (vyska !== null) {
 				panel.scrollTop = posun + (panel.scrollHeight - vyska);
 			}
+			vratPosun();
 			if (davkovat && vybrany) {
 				oznac(vybrany, kotva !== null);
 				if (kotva !== null) kotva = panel.scrollTop;
@@ -900,7 +950,13 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 			panel.hidden = false;
 		},
 		ukaz(novyStrom: StromPoznamky, soubor: ObsahPanelu | null): void {
+			const stejna = telefon && strom?.cesta === novyStrom.cesta;
+			const posun = stejna ? panel.scrollTop : 0;
+			const skryty = stejna && !panel.clientHeight ? posledniPosun || poZobrazeni : 0;
+			const misto = stejna && soubor ? mistoCteni(soubor.text) : null;
 			zastav(); vyprazdni();
+			cteny = misto;
+			poZobrazeni = skryty;
 			if (novyStrom.jenNadpisy && soubor) soubor = souborProNadpisy(soubor);
 			nazev.textContent = novyStrom.uzly[0]?.text ?? '';
 			poznamka.hidden = !novyStrom.jenNadpisy;
@@ -908,6 +964,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 			panel.hidden = false;
 			if (!telefon || !okno || pocetRadku <= RADKU_NA_DAVKU) {
 				dokonci(obsahPanelu(soubor, false));
+				if (stejna && !misto) panel.scrollTop = posun;
 				return;
 			}
 			const kroky = obsahPanelu(soubor, true);
@@ -928,6 +985,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 			snimek = okno.requestAnimationFrame(pokracuj);
 		},
 		vyber(uzel: UzelPoznamky | null, rolovat = true): void {
+			if (rolovat) { cteny = null; poZobrazeni = 0; }
 			vybrany = uzel;
 			oznac(uzel, rolovat);
 			kotva = rolovat ? panel.scrollTop : null;

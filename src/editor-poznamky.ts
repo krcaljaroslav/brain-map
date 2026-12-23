@@ -76,7 +76,7 @@ export class EditorPoznamky {
   constructor(private readonly app: App, private readonly listMapy: WorkspaceLeaf,
     private readonly texty: ReturnType<typeof textyNoteMap>,
     private readonly mapa: () => InstanceMapy | null,
-    private readonly kostra: (cesta: string, soubor: TFile, k1: number) => void) {
+    private readonly kostra: (strom: StromPoznamky, soubor: TFile, k1: number) => void) {
     this.pamet = new PametStromu(app.vault, texty.cteni, Platform.isPhone);
   }
 
@@ -90,6 +90,19 @@ export class EditorPoznamky {
 
   // Mapa drží původní klíč snímku, Upravit potřebuje aktuální cestu.
   get cestaTelefonu() { return this.souborTelefonu?.path; }
+
+  zmenen(soubor: TFile, data: string) {
+    if (this.zruseno || !soubor || (this.par?.soubor === soubor && this.souhlasi(this.par))) return;
+    this.pamet.zneplatni(soubor);
+    const cesta = this.pamet.panel;
+    if (!cesta || (Platform.isPhone ? this.souborTelefonu !== soubor : this.app.vault.getFileByPath(cesta) !== soubor)) return;
+    // Událost už nese celý text. Další cachedRead by mohl vrátit starší verzi.
+    if (this.app.vault.getFileByPath(soubor.path) !== soubor) return;
+    try {
+      const zdroj = { cesta, soubor };
+      this.promitni(zdroj, this.snimek(zdroj, data, false));
+    } catch { this.chybaCteni(cesta); }
+  }
 
   smazano(soubor: unknown) {
     if (this.par ? this.par.soubor === soubor
@@ -258,8 +271,14 @@ export class EditorPoznamky {
     }
   }
 
-  private promitni(p: Par, { strom, k1 }: NonNullable<Par['snimek']>) {
-    this.kostra(p.cesta, p.soubor, k1);
+  private snimek(p: Pick<Par, 'cesta' | 'soubor'>, text: string, editor: boolean) {
+    const strom = this.pamet.zTextu(p.cesta, p.soubor, text, editor);
+    const k1 = strom.uzly.reduce((n, u) => Math.max(n, u.vetev + 1), 0);
+    return { strom, k1, text };
+  }
+
+  private promitni(p: Pick<Par, 'cesta' | 'soubor'>, { strom, k1 }: NonNullable<Par['snimek']>) {
+    this.kostra(strom, p.soubor, k1);
     this.mapa()?.nastavStromPoznamky(strom, k1);
   }
 
@@ -271,9 +290,8 @@ export class EditorPoznamky {
     if (!p || !this.souhlasi(p)) return;
     const zacatek = performance.now();
     const text = p.view.editor.getValue();
-    const strom = this.pamet.zTextu(p.cesta, p.soubor, text, true);
-    const k1 = strom.uzly.reduce((n, u) => Math.max(n, u.vetev + 1), 0);
-    p.snimek = { strom, k1, text };
+    p.snimek = this.snimek(p, text, true);
+    const { strom } = p.snimek;
     this.strom = strom;
     this.promitni(p, p.snimek);
     const cekajici = this.poZapisu;

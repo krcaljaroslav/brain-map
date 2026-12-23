@@ -59,10 +59,16 @@ function bezCitace(zdroj: Zdroj, i: number): string {
 	return bezOdsazeni(s.slice(konec), 1, zdroj.sloupec(i) + mezery(s) + 1);
 }
 
+// Parser kód vypustí, náhledy potřebují zachovat i sloupce zdrojového textu.
+export function nahradKod(text: string, nahrada: '' | ' '): string {
+	if (!text.includes('\x60')) return text;
+	return text.replace(/(?<!\x60)(\x60+)(?!\x60)[\s\S]*?(?<!\x60)\1(?!\x60)/g,
+		usek => usek.replace(/[^\n]/g, nahrada));
+}
+
 function vlozeni(p: PoziceMD, text: string, zacatek: number) {
 	if (!text.includes('![[')) return;
-	const bezKodu = text.replace(/(?<!\x60)(\x60+)(?!\x60)[\s\S]*?(?<!\x60)\1(?!\x60)/g,
-		usek => usek.replace(/[^\n]/g, ''));
+	const bezKodu = nahradKod(text, '');
 	for (const [i, radek] of bezKodu.split('\n').entries()) {
 		for (const m of radek.matchAll(/!?\[\[([^\[\]]+?)\]\]/g)) {
 			if (m[0][0] === '!') p.embeds.push({ line: zacatek + i, link: orez(m[1].split('|', 1)[0]) });

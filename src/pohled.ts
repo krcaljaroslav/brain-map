@@ -1,6 +1,7 @@
 import { vytvorPanelTextu } from './panel-textu.ts';
 import { vytvorPrvek } from './dom-prvky.ts';
 import { EditorPoznamky } from './editor-poznamky.ts';
+import { Nahledy } from './nahledy.ts';
 import { getLanguage, ItemView, Notice, Platform, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import { platnyStavPohledu, vytvorMapu, type InstanceMapy, type StavPohledu, type VolbyMapy } from './jadro/mapa.ts';
 import type { KostraPoznamek, Vysledek } from './kostra.ts';
@@ -64,6 +65,7 @@ export function vazbyKeStejnemuStromu(stara: DataMapy, nova: DataMapy): Vazba[] 
 export class MozekPohled extends ItemView {
   private odpojText?: () => void;
   private editor?: EditorPoznamky;
+  private nahledy?: Nahledy;
   private readonly zEditoru = new Map<string, Vysledek>();
   private odpojKostru?: () => void;
   private odkladKostry?: ReturnType<typeof globalThis.setTimeout>;
@@ -104,12 +106,14 @@ export class MozekPohled extends ItemView {
       this.registerDomEvent(cil as HTMLElement, typ as keyof HTMLElementEventMap, fn, dalsi);
     }, Platform.isMobile);
     const texty = textyNoteMap(getLanguage());
-    const editor = this.editor = new EditorPoznamky(this.app, this.leaf, texty, () => this.mapa, (cesta, soubor, k1) => {
+    const editor = this.editor = new EditorPoznamky(this.app, this.leaf, texty, () => this.mapa, (strom, soubor, k1) => {
+      const cesta = strom.cesta;
       const data = this.data;
       if (!data?.kostra) return;
       const i = editor.pamet.index(cesta);
       if (i === undefined) return;
       data.kostra[i] = k1;
+      if (!Platform.isPhone) this.nahledy?.prestav(strom, 'lokalni');
       this.zmenyKostry.delete(cesta);
       this.zEditoru.set(cesta, { k1, mtime: soubor.stat.mtime, size: soubor.stat.size });
     });
@@ -117,7 +121,13 @@ export class MozekPohled extends ItemView {
     this.registerEvent(this.app.workspace.on('file-open', () => editor.kontrola()));
     this.registerEvent(this.app.vault.on('delete', f => editor.smazano(f)));
     const dokument = this.contentEl.ownerDocument;
-    const telefon = Platform.isPhone && dokument.defaultView ? this.textTelefonu(editor, texty) : null;
+    const nahledy = this.nahledy = new Nahledy(this.app, dokument, strom => editor.pamet.souborStromu(strom),
+      // Uložení otevřené poznámky změní stat, její strom z editoru ale platí dál.
+      strom => strom.cesta === editor.pamet.panel || editor.pamet.plati(strom));
+    this.registerEvent(this.app.vault.on('modify', f => nahledy.zmena(f)));
+    this.registerEvent(this.app.vault.on('delete', f => nahledy.zmena(f, true)));
+    this.registerEvent(this.app.vault.on('rename', f => nahledy.zmena(f, true)));
+    const telefon = Platform.isPhone && dokument.defaultView ? this.textTelefonu(editor, texty, nahledy) : null;
     this.mapa = vytvorMapu(this.contentEl, this.data, {
       ...this.volbyMapy(), stavPohledu: this.stavKObnoveni, textyNoteMap: texty,
       // Chybu čtení už ohlásil editor podle cesty, včetně souběžného kliku a růstu.
@@ -125,10 +135,11 @@ export class MozekPohled extends ItemView {
       pozadujStrom: (cesta, duvod, signal) => editor.nacti(cesta, duvod, signal),
       stromyVPameti: () => editor.pamet.stromy(),
       platiStrom: strom => editor.pamet.plati(strom),
-      pripniStromy: cesty => editor.pamet.pripni(cesty),
+      pripniStromy: cesty => { editor.pamet.pripni(cesty); nahledy.pripni(cesty); },
+      nahled: (strom, uzel, prekresli) => nahledy.mapa(strom, uzel, prekresli),
       ...(telefon?.volby ?? {
         nacitaPoznamku: cesta => editor.nacita(cesta),
-        otevrenaPoznamka: strom => editor.panel(strom),
+        otevrenaPoznamka: strom => { nahledy.prestav(strom); editor.panel(strom); },
         vybranUzelPoznamky: (uzel, zdroj) => editor.ukaz(uzel, zdroj),
       }),
     });
@@ -159,7 +170,8 @@ export class MozekPohled extends ItemView {
     // drill bod 4: snímek vaultu při otevření + Obnovit; živá aktualizace stromu je F7
     this.addAction('refresh-cw', t('obnovit'), () => { this.obnov(); });
     this.registerEvent(this.app.metadataCache.on('resolved', () => this.prestavVazby()));
-    this.registerEvent(this.app.metadataCache.on('changed', () => {
+    this.registerEvent(this.app.metadataCache.on('changed', (soubor, data) => {
+      editor.zmenen(soubor, data);
       this.zrusCekajiciZmenu();
       const okno = this.contentEl.ownerDocument.defaultView;
       if (okno) this.cekajiciZmena = { okno, id: okno.setTimeout(() => { this.cekajiciZmena = null; this.prestavVazby(); }, 300) };
@@ -170,6 +182,8 @@ export class MozekPohled extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.nahledy?.uvolni();
+    this.nahledy = undefined;
     this.odpojText?.();
     this.odpojText = undefined;
     this.editor?.zrus();
@@ -209,9 +223,10 @@ export class MozekPohled extends ItemView {
     else this.stavKObnoveni = state;
   }
 
-  private textTelefonu(editor: EditorPoznamky, texty: ReturnType<typeof textyNoteMap>) {
+  private textTelefonu(editor: EditorPoznamky, texty: ReturnType<typeof textyNoteMap>, nahledy: Nahledy) {
     const dokument = this.contentEl.ownerDocument;
-    const panel = vytvorPanelTextu(dokument, { ...texty, jenNadpisy: '' }, (r, z) => this.mapa?.vyberRadek(r, z), true);
+    const panel = vytvorPanelTextu(dokument, { ...texty, jenNadpisy: '' }, (r, z) => this.mapa?.vyberRadek(r, z), true,
+      (r, rozbor) => nahledy.text(r, rozbor));
     const obal = vytvorPrvek(dokument, 'div'), upravit = vytvorPrvek(dokument, 'button');
     obal.className = 'obal-telefon';
     obal.hidden = true;
@@ -255,6 +270,7 @@ export class MozekPohled extends ItemView {
         odsad();
       },
       otevrenaPoznamka: strom => {
+        nahledy.otevri(strom);
         editor.panel(strom);
         radek = 0;
         const obsah = strom && editor.pamet.obsahPanelu(strom);

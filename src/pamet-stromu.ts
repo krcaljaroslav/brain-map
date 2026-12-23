@@ -2,6 +2,7 @@ import type { TFile, Vault } from 'obsidian';
 import { sestavStrom, type PoziceMD, type StromPoznamky } from './jadro/poznamka/strom.ts';
 import { konecHlavicky, parsujPoznamku } from './jadro/poznamka/parser.ts';
 import type { DataMapy } from './adapter.ts';
+import { prilohyPluginu, spojPrilohy } from './nahledy.ts';
 
 interface Verze {
   soubor: TFile;
@@ -23,7 +24,8 @@ function stejnaVerze(p: Verze, f: TFile) {
 /** Jedna paměť na pohled. Souběžný růst a klik sdílejí čtení, nikoli odhlášení. */
 export class PametStromu {
   // Jádro může ještě kreslit strom, který se do LRU nevešel.
-  private readonly verze = new WeakMap<StromPoznamky, Verze>();
+  private readonly verze = new WeakMap<StromPoznamky, Verze & { revize?: number }>();
+  private readonly revize = new WeakMap<TFile, number>();
   private readonly lru = new Map<string, Polozka>();
   private readonly cteni = new Map<TFile, { mtime: number; size: number; text: Promise<string> }>();
   private pripnute = new Set<string>();
@@ -55,7 +57,7 @@ export class PametStromu {
 
   plati(strom: StromPoznamky) {
     const v = this.verze.get(strom);
-    return !!v && stejnaVerze(v, v.soubor) && this.vault.getFileByPath(strom.cesta) === v.soubor;
+    return !!v && v.revize === this.revize.get(v.soubor) && stejnaVerze(v, v.soubor) && this.vault.getFileByPath(strom.cesta) === v.soubor;
   }
 
   pripni(cesty: string[]) { this.pripnute = new Set(cesty); }
@@ -70,6 +72,14 @@ export class PametStromu {
   }
 
   zapomen(cesta: string) { this.lru.delete(cesta); }
+
+  // changed může předběhnout modify i změnu stat. Zruší také rozpracované čtení.
+  zneplatni(f: TFile) {
+    const p = this.lru.get(f.path);
+    if (p && !p.editor) this.zapomen(f.path);
+    this.revize.set(f, (this.revize.get(f) ?? 0) + 1);
+    this.cteni.delete(f);
+  }
 
   private uloz(cesta: string, p: Polozka) {
     this.lru.delete(cesta);
@@ -94,12 +104,14 @@ export class PametStromu {
     if (shoda) strom = p.strom;
     else {
       const pozice = parsujPoznamku(text);
+      const prilohy = prilohyPluginu(text, pozice);
       strom = sestavStrom(text, pozice, { cesta });
+      spojPrilohy(strom, prilohy);
       if (this.proPanel) this.zdroje.set(strom, { text, pozice });
     }
     const bajty = shoda ? p.bajty : new TextEncoder().encode(text).length;
     const verze = { soubor, mtime: soubor.stat.mtime, size: soubor.stat.size };
-    this.verze.set(strom, verze);
+    this.verze.set(strom, { ...verze, revize: this.revize.get(soubor) });
     this.uloz(cesta, { ...verze, text, bajty, strom, editor });
     return strom;
   }
@@ -118,6 +130,7 @@ export class PametStromu {
       return p.strom;
     }
     const { mtime, size } = f.stat;
+    const revize = this.revize.get(f);
     let cteni = this.cteni.get(f);
     if (!cteni || cteni.mtime !== mtime || cteni.size !== size) {
       cteni = { mtime, size, text: this.vault.cachedRead(f) };
@@ -128,7 +141,7 @@ export class PametStromu {
       if (signal.aborted) throw new DOMException('', 'AbortError');
       const zivy = this.lru.get(cesta);
       if (zivy?.editor && zivy.soubor === f) return zivy.strom;
-      if (this.vault.getFileByPath(cesta) !== f || !stejnaVerze({ soubor: f, mtime, size }, f)) {
+      if (revize !== this.revize.get(f) || this.vault.getFileByPath(cesta) !== f || !stejnaVerze({ soubor: f, mtime, size }, f)) {
         if (opakovat) return this.pokus(cesta, signal, false);
         throw new Error(this.chyba);
       }

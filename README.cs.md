@@ -54,9 +54,15 @@ Otevři **Settings → Community plugins → Browse**, vyhledej **Brain Map**, n
 | Přehrání historie vaultu | Tlačítko s hůlkou v liště mapy přehraje, jak složky a soubory postupně vznikaly, za 20-60 sekund podle velikosti vaultu. Pohled skočí rovnou na celek a během přehrávání stojí, kroužení ve 3D se na tu dobu zastaví. Posuvník pod hůlkou nastaví rychlost v souborech za sekundu a ukáže zbývající čas, mapa si volbu pamatuje. Mezerník pozastaví, druhý klik zastaví. Datum vzniku se bere z `created` nebo `date` ve frontmatteru, jinak z časů souboru. |
 | Obnovení stromu | Po přidání, smazání, přesunu nebo přejmenování souborů stiskni **Refresh map** v panelu **Settings**, ikonu obnovení v záhlaví karty mapy nebo spusť **Brain Map: Refresh map**. Odkazy mezi existujícími uzly se aktualizují, když je Obsidian rozliší. |
 
+### Note map
+
+Přibliž ve 2D poznámku. Z výhonků postupně vyrostou nadpisy, odrážky a věty. Text zobrazíš tlačítkem **Note map** na kartě nebo kliknutím na větev. Ve 3D otevře tlačítko samostatnou mapu poznámky. Měřidlo ukazuje milisekundy od kliku po první snímek se stromem.
+
+Na PC a tabletu kliknutím na větev skočíš do příslušného úseku v editoru Obsidianu vlevo. Pohyb kurzoru vybírá větev. Na telefonu přepínej mezi **Text** (jen ke čtení), **Map** a **Split**. Klepnutí na větev najde úsek v textu, klepnutí do textu vybere větev. **Upravit** otevře vybraný řádek v Obsidianu. Zpět vrátí mapu vaultu.
+
 ## Nastavení
 
-Volby zobrazení najdeš v panelu **Settings** v mapě; karta nastavení pluginu navíc obsahuje **Excluded folders** a **Excluded tags**. Rozhraní je anglicky.
+Volby zobrazení najdeš v panelu **Settings** v mapě. Karta nastavení pluginu navíc obsahuje **Excluded folders** a **Excluded tags**. Ovládání Note map je v českém Obsidianu zčásti česky.
 
 | Nastavení | Co dělá | Výchozí hodnota |
 |-----------|---------|-----------------|
@@ -73,28 +79,34 @@ Volby zobrazení najdeš v panelu **Settings** v mapě; karta nastavení pluginu
 
 ## Mobil a tablet
 
-Na telefonu a tabletu používej dotyková gesta popsaná výše. Otevření souboru na mobilu nahradí mapu ve stejné záložce; navigací Zpět v Obsidianu se vrátíš k uloženému záběru a výběru. Na počítači se soubory otevírají v nové záložce.
+**Open note** na počítači otevře novou záložku. Na mobilu nahradí mapu v aktuální záložce. Zpět v Obsidianu vrátí původní záběr a výběr.
 
 <p align="center"><img src="assets/brain-map-mobile.png" alt="Brain Map na telefonu" width="360" /></p>
 
 ## Soukromí
 
-Brain Map neposílá síťové požadavky. Mapu sestavuje z cest souborů ve vaultu a z odkazů rozlišených Obsidianem.
+Brain Map čte text poznámek, aby spočítal větve a vykreslil Note map. Používá také cesty k souborům, tagy, data vzniku a odkazy rozlišené Obsidianem. Zobrazuje místní obrázky z vaultu. Text a náhledy drží jen v paměti, nikam je neposílá ani je neukládá na disk. Plugin nepoužívá síť. Změny provedené v editoru ukládá Obsidian.
 
 Změna voleb zobrazení, vyloučených složek nebo sbalených větví ukládá nastavení do `data.json` ve složce pluginu.
 
-Diagnostiku zapisuje pouze příkaz **Brain Map: Export diagnostics** a potřebuje k tomu otevřenou mapu. Do složky pluginu zapíše `diagnostika.json` se jménem vaultu, cestami souborů, vyloučenými složkami, rozlišenými odkazy, verzí aplikace, příznaky platformy a geometrií pohledu. Před sdílením soubor zkontroluj: názvy a cesty mohou být soukromé.
+Při otevřené mapě zapíše příkaz **Brain Map: Export diagnostics** do složky pluginu `diagnostika.json`. Obsahuje jméno vaultu, cesty, vyloučené složky, rozlišené odkazy, počty, verzi aplikace, příznaky platformy a geometrii pohledu. Jsou-li k dispozici data vzniku souborů, přidá také statistiku s počty souborů podle měsíců a podle zdroje data (frontmatter, ctime nebo mtime) a s podílem nejčastějšího dne. Texty poznámek ani obrázky neobsahuje. Před sdílením zkontroluj názvy a cesty.
 
-Stejný příkaz zapíše geometrii do `Brain-Map-diagnostika.md` v kořeni vaultu. Aktualizuje poznámku označenou jako vlastní, nebo zvolí číslovaný název, pokud původní název zabírá jiný soubor či složka. Poznámka s geometrií neobsahuje text poznámek ani cesty souborů; jako součást vaultu se může přenést synchronizací.
+Stejný příkaz zapíše geometrii do `Brain-Map-diagnostika.md` v kořeni vaultu. Aktualizuje poznámku označenou jako vlastní, nebo zvolí číslovaný název, pokud původní název zabírá jiný soubor či složka. Poznámka s geometrií neobsahuje text poznámek ani cesty souborů. Jako součást vaultu se může přenést synchronizací.
+
+Pokud je ve složce pluginu testovací seznam `parita-seznam.json`, příkaz místo toho zapíše jen `parita-pozic.json` s pozicemi a kontrolními součty včetně otisků textů a cest.
 
 ## Známá omezení
 
-- Strom složek a souborů je snímek. Změny struktury načti přes **Refresh map**.
+- Strom složek a souborů je snímek. Změny struktury načti přes **Refresh map**. Otevřená Note map sleduje změny textu automaticky.
+- Ve 2D a v části Text na telefonu se v jednom pohledu sdílí až 24 náhledů místních obrázků. Obrázek vlož zápisem `![[foto.jpg]]` nebo přímo v Markdownu jako `![](foto.jpg)`. Vzdálené, chybějící a nečitelné obrázky i jiné přílohy mají ikonu. Ve 3D se zobrazují ikony. U velkých poznámek mohou chybět větve jednotlivých vět.
+- Náhledy mají bílý podklad. Bílá kresba na průhledném pozadí na něm může zaniknout.
 - Hledání prochází názvy, ne obsah poznámek, a ukáže nejvýše 12 výsledků.
 - **Dependencies** ve 3D vykreslí nejvýše 3 000 křivek, procento se pak počítá z tohoto stropu. Ve 3D se výběr přepočítá, až se kamera zastaví. Číslo vedle volby ukazuje vykreslené z těch v záběru.
 - 3D potřebuje WebGL. Když není dostupné, mapa zůstane ve 2D.
 
 ## Changelog
+
+**0.3.0 (připravujeme)** - Ve 2D při přiblížení rostou z poznámky větve. Note map je propojí s editorem vlevo na PC a tabletu. Telefon nabízí Text / Map / Split. Ve 2D a v části Text uvidíš náhledy místních obrázků. Větve se mění s textem a měřidlo ukazuje čas otevření.
 
 **0.2.3-0.2.4** - Přehrávání historie má pod hůlkou posuvník rychlosti v souborech za sekundu, vidět jen během přehrávání. Kamera jde rovnou na celek a během přehrávání se nehýbe, kroužení ve 3D do konce stojí. 0.2.4 nahrazuje CSS selektor, který Obsidian hlásí jako pomalý, takže rozložení lišty už nestojí přepočet stylů navíc.
 

@@ -55,13 +55,15 @@ export interface VolbyMapy {
 	stavPohledu?: unknown;
 	/** Note map (B3): texty tlačítka a hlášek; chybějící klíč má výchozí anglický text (vychoziTextyNoteMap). */
 	textyNoteMap?: Partial<TextyNoteMap>;
-	/** Strom poznámky pro Note map (plugin z metadataCache, web ze souboru obsahu); bez něj panel tlačítko Note map nenabízí. */
+	/** Strom poznámky pro Note map (plugin z textu, web ze souboru obsahu). */
 	nactiStrom?(cesta: string): Promise<StromPoznamky>;
 	pozadujStrom?(cesta: string, duvod: 'rust' | 'klik', signal: AbortSignal): Promise<StromPoznamky>;
 	/** Pohled do jediné LRU bez změny pořadí. Index patří do vstupních dat. */
 	stromyVPameti?(): Iterable<readonly [number, StromPoznamky]>;
 	/** Před opětovným použitím rostoucího stromu mimo otevřený panel. */
 	platiStrom?(strom: StromPoznamky): boolean;
+	/** Lokální náhled hostitele pro 2D. Po dekódování vyžádá novou kresbu. */
+	nahled?(strom: StromPoznamky, uzel: UzelPoznamky, prekresli: () => void): HTMLCanvasElement | undefined;
 	textNadpisu?(cesta: string, uzel: UzelPoznamky): string;
 	pripniStromy?(cesty: string[]): void;
 	novaDataStromu?(data: DataMapy): boolean;
@@ -89,6 +91,7 @@ export interface VolbyMapy {
 export interface StavPohledu { x: number; y: number; k: number; sirka: number; vyska: number; natazeni: number; vybrany: string | null; rezim?: '2d' | '3d'; kamera3d?: Kamera3d }
 
 export interface MeridloMapy {
+	otevreniNoteMapMs?: number;
 	prvniSnimekMs: number | null;
 	snimekVyberuMs: number | null;
 	pametMB: number | null;
@@ -155,6 +158,7 @@ export function vytvorMapu(kontejner: HTMLElement, data: DataMapy, volby: VolbyM
 const TOLERANCE_PRAHU = 1.001; // rezerva pro zaokrouhlení iterativního fitu Celku
 const PODIL_VIDLICKY = 0.32;
 const DOSAH_VETVI = 0.55;
+const SIRKA_NAHLEDU = 80, VYSKA_NAHLEDU = 60;
 const PRAH_ROZESTUPU = 6;      // px na obrazovce: podstrom se rozkreslí po bodech, až když se potomci takhle rozestoupí
 const MAX_DPR = 2;
 const MAX_POPISKU = 500;
@@ -227,6 +231,7 @@ let viditelnaCast = { vrch: 0, vyska: 0 }, plochaPredKlavesnici = false, kontrol
 let nezakryta: { sirka: number; vyska: number; pomer: number } | null = null;
 let oknoBezKlavesnice = { sirka: 0, vyska: 0, vvSirka: 0, vvVyska: 0 };
 const meridlo: MeridloMapy = { prvniSnimekMs: null, snimekVyberuMs: null, pametMB: null };
+let zacatekNoteMap: number | undefined;
 let meridloCekaVyber = false, ladeni: Record<string, unknown> = { pripraveno: false };
 let verzeStatiky = 0, klicVrstvyVyberu = '', uzlyPopiskuVyberu: Viditelny[] = [];
 
@@ -1257,7 +1262,7 @@ function obalStromu(c: CanvasRenderingContext2D, u: number, strom: StromPoznamky
 		const nadpis = uzel.druh === 'nadpis';
 		c.font = nadpis ? '600 18px system-ui, sans-serif' : (uzel.druh === 'veta' ? 11.4 : 13.5) + 'px system-ui, sans-serif';
 		const text = nadpis && strom.jenNadpisy ? volby.textNadpisu?.(cesta[u], uzel) ?? uzel.text : textPopisku(uzel);
-		const w = c.measureText(text).width, doleva = Math.cos(roz.uhel[j]) < 0;
+		const w = Math.max(c.measureText(text).width, volby.nahled && uzel.obrazek ? SIRKA_NAHLEDU : 0), doleva = Math.cos(roz.uhel[j]) < 0;
 		if (nadpis && roz.hloubka[j] === 1) {
 			const cely = strom.jenNadpisy ? text : uzel.text;
 			hlavni.push({uzel, text: cely, sirka: cely === text ? w : c.measureText(cely).width, vlevo: doleva});
@@ -1301,10 +1306,11 @@ function protinaPlatno(c: CanvasRenderingContext2D, u: number, x: number, y: num
 		if (geometrie.telefon?.mez !== mez) geometrie.telefon = okrajeNaTelefonu(c, o, mez);
 		({vlevo, vpravo, dole} = geometrie.telefon);
 	}
+	const nahore = volby.nahled ? VYSKA_NAHLEDU : 18;
 	return x + d*o.kx1 + r*o.x1 + vpravo >= 0
 		&& x + d*o.kx0 + r*o.x0 - vlevo <= sirka
 		&& y + d*o.ky1 + r*o.y1 + dole >= 0
-		&& y + d*o.ky0 + r*o.y0 - (text ? 18 : 1.25) <= vyska;
+		&& y + d*o.ky0 + r*o.y0 - (text ? nahore : 1.25) <= vyska;
 }
 function pouzijStromProRust(u: number, r: RostouciStrom, strom: StromPoznamky) {
 	r.roz = geometrieProRust(u, strom).roz;
@@ -1405,10 +1411,12 @@ function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y:
 		c.font = (nadpis ? '600 ' : '') + velikost + 'px system-ui, sans-serif';
 		const hlavniNaTelefonu = telefon && nadpis && roz.hloubka[j] === 1;
 		const vlevo = Math.cos(roz.uhel[j]) < 0;
-		if ((vlevo ? bx < 0 : bx > sirka) || by - velikost > vyska || (!hlavniNaTelefonu && by + 2 < 0)) continue;
+		const obrazek = uzel.druh === 'priloha' && uzel.ikona === 'obrazek' && volby.nahled;
+		if ((vlevo ? bx < 0 : bx > sirka) || by - (obrazek ? VYSKA_NAHLEDU : velikost) > vyska || (!hlavniNaTelefonu && by + 2 < 0)) continue;
+		const nahled = obrazek && obrazek(strom, uzel, zneplatniStatiku);
 		const text = nadpis && strom.jenNadpisy ? volby.textNadpisu?.(cesta[u], uzel) ?? uzel.text
 			: hlavniNaTelefonu ? uzel.text : textPopisku(uzel);
-		let w = c.measureText(text).width;
+		let w = nahled ? SIRKA_NAHLEDU : c.measureText(text).width;
 		let radky: string[] | undefined;
 		if (hlavniNaTelefonu && w > sirka - 8) {
 			do {
@@ -1424,13 +1432,19 @@ function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y:
 		}
 		const x0 = vlevo ? bx-w-3 : bx+3, x1 = x0+w;
 		const krokRadku = velikost + 2;
-		const y0 = by-velikost, y1 = by+2 + (radky ? (radky.length - 1) * krokRadku : 0);
+		const y1 = by+2 + (radky ? (radky.length - 1) * krokRadku : 0);
+		const y0 = nahled ? y1 - VYSKA_NAHLEDU : by - velikost;
 		if (x1 < 0 || x0 > sirka || y1 < 0 || y0 > vyska) continue;
 		if (popiskyStromu.some(b => x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0)) continue;
 		kresleno = true;
 		popiskyStromu.push({x0,x1,y0,y1,u,j});
 		c.globalAlpha = alfa; c.fillStyle = barva; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-		if (radky) radky.forEach((radek, i) => c.fillText(radek, x0, by + i * krokRadku));
+		if (nahled) {
+			const k = Math.min(w / nahled.width, (y1-y0) / nahled.height);
+			const sw = k * nahled.width, sh = k * nahled.height;
+			c.drawImage(nahled, x0+(w-sw)/2, y0+(y1-y0-sh)/2, sw, sh);
+		}
+		else if (radky) radky.forEach((radek, i) => c.fillText(radek, x0, by + i * krokRadku));
 		else c.fillText(text,x0,by);
 	}
 	if (!dotaz) c.restore();
@@ -1781,6 +1795,9 @@ function kresliPopisky(c: CanvasRenderingContext2D) {
 		return true;
 	};
 	const kandidati = [];
+	if (typeof volby !== 'undefined' && volby.nahled) for (const b of popiskyStromu) {
+		volno(Math.max(0,b.x0), Math.max(0,b.y0), Math.min(sirka,b.x1), Math.min(vyska,b.y1));
+	}
 	for (const v of viditelne) {
 		if (v.id === 0 || v.alfa < POPISEK_OD) continue;
 		if (typ[v.id] === 0) { kandidati.push(v); continue; }
@@ -2135,6 +2152,12 @@ function vyberPoEditaci(pred: StromPoznamky | null, strom: StromPoznamky, id: nu
 	let poradi = 0;
 	for (let i = 0; i < id; i++) if (shoda(pred.uzly[i])) poradi++;
 	for (const u of strom.uzly) if (shoda(u) && poradi-- === 0) return u.id;
+	// U externího přejmenování nemáme transakci editoru. Stejnou pozici
+	// podržíme jen pro nový text, nikoli pro souseda posunutého po smazání.
+	const novy = strom.uzly[id];
+	if (volby.vzhledObsidian && volby.castTelefonu && novy?.druh === uzel.druh &&
+		novy.radekOd === uzel.radekOd && novy.rodic === uzel.rodic &&
+		!pred.uzly.some(u => u.druh === uzel.druh && u.text === novy.text)) return id;
 	return -1;
 }
 function nastavStromPoznamky(strom: StromPoznamky, k1?: number) {
@@ -2155,10 +2178,16 @@ function nastavStromPoznamky(strom: StromPoznamky, k1?: number) {
 		}
 		if (panelRustu?.uzel === u) {
 			const id = panelRustu.vetev;
-			panelRustu.vetev = vyberPoEditaci(panelRustu.strom, strom, id);
+			// changed může doběhnout i mezi klikem a návratem staršího čtení.
+			const prvni = !panelRustu.strom;
+			if (prvni) {
+				odhlasKlik();
+				if (panelRustu.slot >= 0) panelRustu.vetev = uzelSlotu(strom, panelRustu.slot);
+			} else panelRustu.vetev = vyberPoEditaci(panelRustu.strom, strom, id);
 			panelRustu.strom = strom;
 			panelRustu.roz = geometrieProRust(u, strom).roz;
-			if (id >= 0) volby.vybranUzelPoznamky?.(strom.uzly[panelRustu.vetev] ?? null, 'text');
+			if (prvni || (volby.castTelefonu && volby.vzhledObsidian)) volby.otevrenaPoznamka?.(strom);
+			if (id >= 0 || panelRustu.vetev >= 0) volby.vybranUzelPoznamky?.(strom.uzly[panelRustu.vetev] ?? null, prvni ? undefined : 'text');
 			naplnPanel();
 			return;
 		}
@@ -2168,7 +2197,6 @@ function nastavStromPoznamky(strom: StromPoznamky, k1?: number) {
 	const n = strom.uzly.length;
 	if (k1 !== undefined && poznamka.vybranyUzel >= 0) {
 		poznamka.vybranyUzel = vyberPoEditaci(poznamka.strom, strom, poznamka.vybranyUzel);
-		volby.vybranUzelPoznamky?.(strom.uzly[poznamka.vybranyUzel] ?? null, 'text');
 	}
 	poznamka.strom = strom; poznamka.roz = rozlozNoteMap(strom);
 	poznamka.bodX = new Float64Array(n); poznamka.bodY = new Float64Array(n);
@@ -2179,6 +2207,7 @@ function nastavStromPoznamky(strom: StromPoznamky, k1?: number) {
 	}
 	naplnPanel();
 	volby.otevrenaPoznamka?.(strom);
+	if (k1 !== undefined) volby.vybranUzelPoznamky?.(strom.uzly[poznamka.vybranyUzel] ?? null, 'text');
 	pozadujSnimek();
 }
 function poznamkaPoPrestavbe() {
@@ -2455,6 +2484,7 @@ function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
 		vyberVetevPanelu(panelRustu, vetev, slot);
 		return;
 	}
+	const zacatek = performance.now();
 	ukonciHistorii();
 	const stavPred = panelRustu?.stavPred ?? stavPohledu();
 	if (!stavPred) return;
@@ -2472,6 +2502,7 @@ function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
 		vrstva: vytvorPrvek(dokument, 'canvas').getContext('2d')!,
 	};
 	panelRustu = panel;
+	if (volby.textyNoteMap?.casOtevreni) zacatekNoteMap = zacatek;
 	rozmisteniTelefonu();
 	prvek('panel').classList.add('s-notemap');
 	naplnPanel();
@@ -2504,13 +2535,14 @@ function prepniPoznamku() {
 	if (poznamka && poznamka.uzel === vybrany) { navratDoVaultu(); return; }
 	if (cekajiciKlik || (!volby.pozadujStrom && !volby.nactiStrom)) return;
 	const u = vybrany, cil = cesta[u];
+	const zacatek = performance.now();
 	const ridic = new AbortController();
 	cekajiciKlik = ridic;
 	pozadujStrom(u,'klik',ridic.signal).then(strom => {
 		if (ridic.signal.aborted || zniceno || cesta[vybrany] !== cil) return;
 		const rust = rostouciStromy.get(u);
 		if (rust?.vybrany && rust.hotovo && !rust.strom) pouzijStromProRust(u, rust, strom);
-		otevriPoznamku(cil, strom);
+		if (otevriPoznamku(cil, strom) && volby.textyNoteMap?.casOtevreni) zacatekNoteMap = zacatek;
 	}, (chyba: unknown) => {
 		if (!ridic.signal.aborted && (chyba as Error)?.name !== 'AbortError') volby.upozorni?.(String((chyba as Error)?.message ?? chyba));
 	}).finally(() => { if (cekajiciKlik === ridic) cekajiciKlik = null; });
@@ -2875,11 +2907,17 @@ function zmerSnimek(zacatekSnimku: number) {
 	let zmena = false;
 	if (meridlo.prvniSnimekMs === null) { meridlo.prvniSnimekMs = ted - casVzniku; zmena = true; }
 	if (meridloCekaVyber) { meridloCekaVyber = false; meridlo.snimekVyberuMs = ted - zacatekSnimku; zmena = true; }
+	if (zacatekNoteMap !== undefined && (poznamka || (panelRustu?.strom && kresleneStromy.has(panelRustu.uzel)))) {
+		meridlo.otevreniNoteMapMs = ted - zacatekNoteMap;
+		zacatekNoteMap = undefined;
+		zmena = true;
+	}
 	if (!zmena) return;
 	const pamet = okno.performance && (okno.performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
 	meridlo.pametMB = pamet && pamet.usedJSHeapSize ? pamet.usedJSHeapSize / 1048576 : null;
 	const casti = [texty.prvniSnimek(meridlo.prvniSnimekMs.toFixed(0))];
 	if (meridlo.snimekVyberuMs !== null) casti.push(texty.snimekVyberu(meridlo.snimekVyberuMs.toFixed(1)));
+	if (meridlo.otevreniNoteMapMs !== undefined) casti.push(`${textyNoteMap.casOtevreni} ${meridlo.otevreniNoteMapMs.toFixed(0)} ms`);
 	if (meridlo.pametMB !== null) casti.push(`${meridlo.pametMB.toFixed(0)} MB`);
 	prvek('meridlo').textContent = casti.join(' · ');
 }

@@ -54,9 +54,15 @@ Open **Settings → Community plugins → Browse**, search for **Brain Map**, in
 | Play vault history | Press the wand button in the map toolbar to watch folders and files appear in the order they were created, in 20-60 seconds depending on vault size. The view jumps to the overview first and stays still while the map fills in; 3D orbiting pauses for the replay. A speed slider under the wand sets files per second and shows the time left; the map remembers your choice. Space pauses, a second click stops. The creation date comes from `created` or `date` in frontmatter, otherwise from the file's timestamps. |
 | Refresh the tree | After adding, deleting, moving or renaming files, press **Refresh map** in the map's **Settings**, use the refresh icon in the map's header, or run **Brain Map: Refresh map**. Links between existing nodes update when Obsidian resolves them. |
 
+### Note map
+
+Zoom in on a note in 2D until its shoots grow into headings, bullets and sentences. Select **Note map** on the card or click a branch to see the text. In 3D the button opens a separate Note map. The meter shows milliseconds from the click to the first frame with the tree.
+
+On desktop and tablet, click a branch to jump to its section in the Obsidian editor on the left. Moving the cursor selects the matching branch. On a phone, switch between **Text** (read only), **Map** and **Split**. Tap a branch to find the passage or tap the text to select a branch. **Edit** opens the selected line in Obsidian. Use Back to return to the vault map.
+
 ## Settings
 
-Display controls are in the map's **Settings** panel; the plugin settings tab also includes **Excluded folders** and **Excluded tags**. The interface is in English.
+Display controls are in the map's **Settings** panel. The plugin settings tab also includes **Excluded folders** and **Excluded tags**. Some Note map controls appear in Czech when Obsidian is set to Czech.
 
 | Setting | What it does | Default |
 |---------|--------------|---------|
@@ -73,28 +79,34 @@ Display controls are in the map's **Settings** panel; the plugin settings tab al
 
 ## Mobile and tablet
 
-Use the touch gestures above on a phone or tablet. Opening a file on mobile replaces the map in the same tab; use Obsidian's Back navigation to return to the saved view and selection. On desktop, files open in a new tab.
+**Open note** opens a new tab on desktop. On mobile it replaces the map in the current tab. Use Obsidian’s Back navigation to return to your view and selection.
 
 <p align="center"><img src="assets/brain-map-mobile.png" alt="Brain Map on a phone" width="360" /></p>
 
 ## Privacy
 
-Brain Map makes no network requests. It builds the map from vault file paths and Obsidian's resolved link metadata.
+Brain Map reads note text to count branches and draw Note maps. It also uses file paths, tags, dates and links resolved by Obsidian. It displays local images from your vault. The plugin keeps text and previews in memory only, never sends them anywhere and makes no network requests. Obsidian saves edits you make in its editor.
 
 Changing display options, excluded folders or collapsed branches saves the settings in the plugin's `data.json`.
 
-Only the **Brain Map: Export diagnostics** command writes diagnostics, and it requires an open map. It writes `diagnostika.json` in the plugin folder, including the vault name, file paths, excluded folders, resolved links, app version, platform flags and view geometry. Check the file before sharing it: names and paths may be private.
+With a map open, **Brain Map: Export diagnostics** writes `diagnostika.json` in the plugin folder. It includes the vault name, paths, excluded folders, resolved links, counts, app version, platform flags and view geometry. When available, it also includes creation-date statistics with file counts by month and by date source (frontmatter, ctime or mtime), and the share of files created on the most common day. It contains no note bodies or images. Check names and paths before sharing.
 
-The same command writes geometry to `Brain-Map-diagnostika.md` at the vault root. It updates a note marked as its own, or chooses a numbered name if that name is already taken by another file or folder. The geometry note contains no note text or file paths; as a vault note, it may be included in your sync.
+The same command writes geometry to `Brain-Map-diagnostika.md` at the vault root. It updates a note marked as its own, or chooses a numbered name if that name is already taken by another file or folder. The geometry note contains no note text or file paths. It may be included in your sync.
+
+If the plugin folder contains a test list named `parita-seznam.json`, the command instead writes only `parita-pozic.json` with structural positions and hashes, including hashes of note text and paths.
 
 ## Known limitations
 
-- The folder and file tree is a snapshot. Use **Refresh map** for structural changes.
+- The folder and file tree is a snapshot. Use **Refresh map** for structural changes. An open Note map follows text changes automatically.
+- 2D and the phone text panel share up to 24 local image previews per view. Use a wiki embed like `![[photo.jpg]]` or a direct Markdown link like `![](photo.jpg)`. Remote, missing or unreadable images and other attachments keep their icons. The 3D map uses icons. Very large notes may omit sentence branches.
+- Previews have a white background. White artwork on a transparent background may disappear.
 - Search matches names, not note contents, and shows at most 12 results.
 - **Dependencies** in 3D draws at most 3,000 curves; the percentage then applies to that limit. In 3D the selection updates once the camera stops. The count next to the option shows drawn of in view.
 - 3D requires WebGL. If it is unavailable, the map stays in 2D.
 
 ## Changelog
+
+**0.3.0 (unreleased)** - In 2D, zoom in to grow branches from a note. Note map links branches to the editor on the left on desktop and tablet. Phones offer Text / Map / Split. Local image previews appear in 2D and Text. Branches follow edits, and the meter shows opening time.
 
 **0.2.3-0.2.4** - History playback has a speed slider in files per second under the wand, shown only while it plays. The camera goes straight to the overview and no longer moves during playback, and 3D orbiting pauses until it ends. 0.2.4 replaces a CSS selector that Obsidian flags as slow, so the toolbar layout no longer costs extra style recalculation.
 

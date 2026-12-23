@@ -205,6 +205,7 @@ export function ceskeTextyHistorie(): TextyHistorie {
 
 // Note map (revize 0.3.0, B3): vlastní slovník jako historie, aby výčet klíčů TextyMapy zůstal beze změny.
 export interface TextyNoteMap {
+	casOtevreni?: string;
 	noteMap: string;
 	zavritNoteMap: string;
 	stropUzlu(uzlu: number, strop: number): string;
