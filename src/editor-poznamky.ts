@@ -72,6 +72,7 @@ export class EditorPoznamky {
   private poradi = 0;
   private fronta = Promise.resolve();
   private readonly ohlasene = new Set<string>();
+  private readonly smazanePanely = new Set<string>();
 
   constructor(private readonly app: App, private readonly listMapy: WorkspaceLeaf,
     private readonly texty: ReturnType<typeof textyNoteMap>,
@@ -107,6 +108,7 @@ export class EditorPoznamky {
   smazano(soubor: unknown) {
     if (this.par ? this.par.soubor === soubor
       : Platform.isPhone && soubor instanceof TFile && soubor === this.souborTelefonu) {
+      if (this.pamet.panel) this.smazanePanely.add(this.pamet.panel);
       if (!this.par && this.pamet.panel) this.pamet.zapomen(this.pamet.panel);
       new Notice(this.texty.zmizela);
       this.ztratList();
@@ -120,6 +122,7 @@ export class EditorPoznamky {
 
   obnov() {
     this.ohlasene.clear();
+    this.smazanePanely.clear();
     // Samostatná Note map může přežít nastavData s kostrou ze souboru.
     const p = this.par;
     if (p?.snimek && this.strom === p.snimek.strom && this.souhlasi(p)) this.promitni(p, p.snimek);
@@ -131,7 +134,7 @@ export class EditorPoznamky {
     new Notice(this.app.vault.getFileByPath(cesta) ? this.texty.cteni : this.texty.staryStrom);
   }
 
-  async nacti(cesta: string, _duvod: 'klik' | 'rust', signal: AbortSignal) {
+  async nacti(cesta: string, duvod: 'klik' | 'rust', signal: AbortSignal) {
     try {
       if (signal.aborted || this.zruseno) throw new DOMException('', 'AbortError');
       const p = this.par;
@@ -141,6 +144,8 @@ export class EditorPoznamky {
       return await this.pamet.zeSouboru(cesta, signal);
     } catch (e) {
       if (signal.aborted || this.zruseno) throw e;
+      // Po smazání může první hlášku spotřebovat růst na pozadí.
+      if (duvod === 'klik' && this.smazanePanely.has(cesta) && !this.app.vault.getFileByPath(cesta)) this.ohlasene.delete(cesta);
       this.chybaCteni(cesta);
       throw new Error(this.texty.cteni);
     }
@@ -292,6 +297,7 @@ export class EditorPoznamky {
     const text = p.view.editor.getValue();
     p.snimek = this.snimek(p, text, true);
     const { strom } = p.snimek;
+    const predPsanim = this.vyber;
     this.strom = strom;
     this.promitni(p, p.snimek);
     const cekajici = this.poZapisu;
@@ -299,7 +305,7 @@ export class EditorPoznamky {
     if (cekajici) {
       const { radek, znak, druh } = cekajici;
       // Po kliku nesmí obyčejný text ani jmenovec vybraný při výměně stromu zastoupit zaniklou větev.
-      if (!druh) this.mapa()?.vyberRadek(radek, znak);
+      if (!druh) this.mapa()?.vyberRadek(radek, znak, predPsanim);
       else {
         const cil = strom.uzly.find(u => u.druh === druh && u.radekOd === radek &&
           (u.znakOd === undefined || (u.znakOd <= znak && (u.radekDo > radek || znak < u.znakDo!))));

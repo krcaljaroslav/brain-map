@@ -304,6 +304,12 @@
 }
 
 /* Text v listu telefonu. Spodní karta i překryv hostitele se měří vůči témuž kořeni. */
+@container (max-height: 500px) and (min-width: 600px) {
+	/* Ve 3D se do jediné řady vedle úrovní nevejde ani hlavička se dvěma tlačítky. */
+	.mozek-koren.mozek-telefon.pohled-3d .panel.s-notemap { flex-wrap: wrap; }
+	.mozek-koren.mozek-telefon.pohled-3d .panel.s-notemap .panel-hlava { min-width: 190px; }
+	.mozek-koren.mozek-telefon.pohled-3d .panel.s-notemap .notemap-ovladani { margin-top: 0; }
+}
 .mozek-koren .obal-telefon {
 	--mez-dole: max(calc(var(--obal-vyska-karty, 0px) + var(--mozek-prekryv-dole, 0px)), var(--mozek-odsazeni-dole, 0px));
 	position: absolute; z-index: 3; left: 12px; top: 60px; right: 12px; bottom: calc(8px + var(--mez-dole));

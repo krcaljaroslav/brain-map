@@ -58,7 +58,7 @@ Otevři **Settings → Community plugins → Browse**, vyhledej **Brain Map**, n
 
 Přibliž ve 2D poznámku. Z výhonků postupně vyrostou nadpisy, odrážky a věty. Text zobrazíš tlačítkem **Note map** na kartě nebo kliknutím na větev. Ve 3D otevře tlačítko samostatnou mapu poznámky. Měřidlo ukazuje milisekundy od kliku po první snímek se stromem.
 
-Na PC a tabletu kliknutím na větev skočíš do příslušného úseku v editoru Obsidianu vlevo. Pohyb kurzoru vybírá větev. Na telefonu přepínej mezi **Text** (jen ke čtení), **Map** a **Split**. Klepnutí na větev najde úsek v textu, klepnutí do textu vybere větev. **Upravit** otevře vybraný řádek v Obsidianu. Zpět vrátí mapu vaultu.
+Na PC a tabletu kliknutím na větev skočíš do příslušného úseku v editoru Obsidianu vlevo. Pohyb kurzoru vybírá větev. Na telefonu ve 2D přepínej mezi **Text** (jen ke čtení), **Map** a **Split**. Přepnutí na **Map** nebo **Split** ukáže výběr, i když sis mapu nebo text posunul. **Text** zůstane tam, kam jsi ho odroloval. Ve 3D na telefonu přepínač není a text je nad mapou. Klepnutí na větev najde úsek v textu, klepnutí do textu vybere větev. **Upravit** otevře vybraný řádek v Obsidianu. Zpět vrátí mapu vaultu.
 
 ## Nastavení
 

@@ -126,7 +126,7 @@ export interface InstanceMapy {
 	/** Vybere uzel podle zdrojového řádku a nepovinného sloupce (obojí od nuly).
 	 * Nad 2D panelem i při zadání sloupce v samostatné Note map hlásí výběr z textu a podle potřeby posune pohled.
 	 * Samostatná Note map bez sloupce zachovává tichý výběr řádku. */
-	vyberRadek(radek: number, znak?: number): void;
+	vyberRadek(radek: number, znak?: number, predPsanim?: UzelPoznamky | null): void;
 }
 
 interface Posluchac { cil: EventTarget; typ: string; fn: EventListener; volby?: AddEventListenerOptions }
@@ -297,6 +297,7 @@ interface PanelRustu {
 	letKVetvi?: Let2d;
 	poLetuSrovnat?: boolean;
 	vyberOpusten?: boolean;
+	posledniCast?: CastTelefonu;
 	priOtevreni?: boolean;
 	cilPred: number;
 	roz?: ReturnType<typeof rozlozRust>;
@@ -2276,7 +2277,7 @@ function uzelNaRadku(strom: StromPoznamky, radek: number, znak?: number) {
 	}
 	return nalez;
 }
-function vyberRadek(radek: number, znak?: number) {
+function vyberRadek(radek: number, znak?: number, predPsanim?: UzelPoznamky | null) {
 	const p = poznamka, panel = panelRustu, strom = p?.strom ?? panel?.strom;
 	if (zniceno || pozastaveno || p?.navrat || !strom || !Number.isInteger(radek) || radek < 0 ||
 		(znak !== undefined && (!Number.isInteger(znak) || znak < 0))) return;
@@ -2287,7 +2288,14 @@ function vyberRadek(radek: number, znak?: number) {
 	if (p) vyberUzelPoznamky(nalez, true, 'text');
 	else {
 		if (!panel?.strom) return;
+		// Přejmenování při psaní může zrušit shodu podle textu. Výběr obnov, ruční posun ponech.
+		const u = strom.uzly[nalez];
+		const stejny = volby.vzhledObsidian && !volby.castTelefonu && (predPsanim === undefined
+			? panel.vetev === nalez : predPsanim?.id === nalez && predPsanim.druh === u.druh &&
+				predPsanim.radekOd === u.radekOd && predPsanim.rodic === u.rodic);
+		const opusten = panel.vyberOpusten;
 		vyberVetevPanelu(panel, nalez, -1, 'text');
+		if (stejny) { panel.vyberOpusten = opusten; return; }
 	}
 	// Psaní mění výběr i při příletu, ale nesmí převzít řízení kamery.
 	if (probihaGesto()) return;
@@ -2296,11 +2304,19 @@ function vyberRadek(radek: number, znak?: number) {
 	ukazVyberZTextu();
 }
 // Let míří dovnitř volné plochy pod lištu a mimo kartu. Viditelnost používá celý záběr volné plochy mimo kartu.
-function plochaVyberu(): ObdelnikPlatna {
+function plochaVyberu(x?: number): ObdelnikPlatna {
 	const [x0, y0, x1, y1] = volnaPlochaPoznamky(true);
 	const lista = koren.querySelector<HTMLElement>('.lista');
-	const vrch = lista && okno.getComputedStyle?.(lista).visibility === 'visible'
+	let vrch = lista && okno.getComputedStyle?.(lista).visibility === 'visible'
 		? sevri(lista.getBoundingClientRect().bottom - koren.getBoundingClientRect().top, y0, y1) : y0;
+	if (volby.vzhledObsidian && panelRustu && !volby.castTelefonu) {
+		const seznam = prvek('vysledky');
+		if (!seznam.hidden) {
+			const r = seznam.getBoundingClientRect(), p = koren.getBoundingClientRect();
+			if (x === undefined || (x >= r.left - p.left && x <= r.right - p.left))
+				vrch = sevri(r.bottom - p.top + 8, vrch, y1);
+		}
+	}
 	return [x0, vrch, x1, y1];
 }
 function plochaCileZTextu(): [number, number, number, number] {
@@ -2328,10 +2344,10 @@ function ukazVyberZTextu(v = vyberZTextu) {
 	const p = poznamka, panel = panelRustu;
 	if (!v || v.strom !== (p?.strom ?? panel?.strom) || v.uzel !== (p?.vybranyUzel ?? panel?.vetev)) return;
 	const j = v.uzel, veta = v.strom.uzly[j].druh === 'veta';
-	const plocha = plochaVyberu(), karta = volby.kartaVyberuNoteMap?.() ?? null;
-	if (pohled3dAktivni) { pohled3d?.ukazUzelPoznamky(j, plocha, plochaCileZTextu, karta); return; }
+	const karta = volby.kartaVyberuNoteMap?.() ?? null;
+	if (pohled3dAktivni) { pohled3d?.ukazUzelPoznamky(j, plochaVyberu(), plochaCileZTextu, karta); return; }
 
-	const bodVeVolnePlose = (x: number, y: number) => viditelnyBod(x, y, plocha, karta);
+	const bodVeVolnePlose = (x: number, y: number) => viditelnyBod(x, y, plochaVyberu(x), karta);
 
 	let u: number, k: number, wx: number, wy: number, dx = 0, dy = 0;
 	if (p) {
@@ -2469,8 +2485,11 @@ function nastavCastTelefonu(cast: CastTelefonu | null) {
 	if (cast === 'map' || cast === 'split') srovnejVyber();
 }
 function rozmisteniTelefonu() {
-	if (volby.castTelefonu && panelRustu && uzkaPlochaTelefonu()) nastavCastTelefonu(castTelefonu ?? 'text');
-	else nastavCastTelefonu(null);
+	if (volby.castTelefonu && panelRustu && uzkaPlochaTelefonu()) nastavCastTelefonu(castTelefonu ?? panelRustu.posledniCast ?? 'text');
+	else {
+		if (volby.vzhledObsidian && panelRustu && castTelefonu) panelRustu.posledniCast = castTelefonu;
+		nastavCastTelefonu(null);
+	}
 }
 function zavriPanelRustu(obnovit = true) {
 	const panel = panelRustu;
@@ -3353,7 +3372,7 @@ function bodVyberu(panel: PanelRustu) {
 function zachytPosunMapy() {
 	if (!panelRustu || panelRustu.vetev < 0 || castTelefonu === 'text') return;
 	const bod = bodVyberu(panelRustu);
-	panelRustu.vyberOpusten = !bod || !viditelnyBod(bod.x, bod.y, plochaVyberu(), volby.kartaVyberuNoteMap?.() ?? null);
+	panelRustu.vyberOpusten = !bod || !viditelnyBod(bod.x, bod.y, plochaVyberu(bod.x), volby.kartaVyberuNoteMap?.() ?? null);
 }
 function vyberNaPlatne(panel: PanelRustu) {
 	if (!panel.strom || panel.vetev < 0) return false;

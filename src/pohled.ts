@@ -35,7 +35,8 @@ export interface PluginProPohled {
 export async function otevriPoznamku(app: App, cesta: string, listMapy: WorkspaceLeaf | null = null, radek?: number): Promise<boolean> {
   const soubor = app.vault.getAbstractFileByPath(cesta);
   if (!(soubor instanceof TFile)) {
-    new Notice(t('souborChybi', { cesta }));
+    if (/\.md$/i.test(cesta)) new Notice(textyNoteMap(getLanguage()).staryStrom);
+    else new Notice(t('souborChybi', { cesta }));
     return false;
   }
   if (Platform.isMobile && listMapy) {
@@ -138,6 +139,16 @@ export class MozekPohled extends ItemView {
       pripniStromy: cesty => { editor.pamet.pripni(cesty); nahledy.pripni(cesty); },
       nahled: (strom, uzel, prekresli) => nahledy.mapa(strom, uzel, prekresli),
       ...(telefon?.volby ?? {
+        // Karta kryje jen část šířky. Její obdélník čte výběr, nikoli první záběr.
+        kartaVyberuNoteMap: () => {
+          const koren = this.contentEl.querySelector('.mozek-koren');
+          if (!koren || koren.classList.contains('pohled-3d')) return null;
+          const karta = koren.querySelector<HTMLElement>('.panel');
+          if (!karta || karta.hidden) return null;
+          const r = karta.getBoundingClientRect(), p = koren.getBoundingClientRect();
+          if (!r.width || !r.height) return null;
+          return [r.left - p.left - 8, r.top - p.top - 8, r.right - p.left + 8, r.bottom - p.top + 8];
+        },
         nacitaPoznamku: cesta => editor.nacita(cesta),
         otevrenaPoznamka: strom => { nahledy.prestav(strom); editor.panel(strom); },
         vybranUzelPoznamky: (uzel, zdroj) => editor.ukaz(uzel, zdroj),
@@ -316,6 +327,7 @@ export class MozekPohled extends ItemView {
     return { volby, pripoj: () => {
       koren = this.contentEl.querySelector('.mozek-koren');
       if (!koren) return;
+      koren.classList.add('mozek-telefon');
       koren.append(obal);
       karta = koren.querySelector('.panel');
       pozorovatel?.observe(koren);

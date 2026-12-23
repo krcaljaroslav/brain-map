@@ -58,7 +58,7 @@ Open **Settings → Community plugins → Browse**, search for **Brain Map**, in
 
 Zoom in on a note in 2D until its shoots grow into headings, bullets and sentences. Select **Note map** on the card or click a branch to see the text. In 3D the button opens a separate Note map. The meter shows milliseconds from the click to the first frame with the tree.
 
-On desktop and tablet, click a branch to jump to its section in the Obsidian editor on the left. Moving the cursor selects the matching branch. On a phone, switch between **Text** (read only), **Map** and **Split**. Tap a branch to find the passage or tap the text to select a branch. **Edit** opens the selected line in Obsidian. Use Back to return to the vault map.
+On desktop and tablet, click a branch to jump to its section in the Obsidian editor on the left. Moving the cursor selects the matching branch. On a phone in 2D, switch between **Text** (read only), **Map** and **Split**. Switching to **Map** or **Split** shows your selection, even after you pan the map or scroll the text. **Text** stays where you scrolled it. In 3D on a phone, the text appears above the map and there’s no switch. Tap a branch to find the passage or tap the text to select a branch. **Edit** opens the selected line in Obsidian. Use Back to return to the vault map.
 
 ## Settings
 
