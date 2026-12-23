@@ -20,7 +20,8 @@ import { postavDom } from './mapa-dom.ts';
 import { vychoziTextyMapy, vychoziTextyHistorie, vychoziTextyNoteMap, type TextyHistorie, type TextyMapy, type TextyNoteMap } from './texty-mapy.ts';
 import { bodyDendritu, rozsahDendritu, kresliDendrit, vytvorBufferDendritu, kresliNoteMapu, textPopisku, zasahNoteMap, prahyZoomu, viditelneUzlyNoteMap, type VysledekNoteMap } from './poznamka/kresleni2d.ts';
 import { rozlozRust, rozlozNoteMap, type RozlozeniNoteMap } from './poznamka/rozlozeni.ts';
-import type { StromPoznamky, UzelPoznamky } from './poznamka/strom.ts';
+import { VLOZENI_WIKI, type StromPoznamky, type UzelPoznamky } from './poznamka/strom.ts';
+import { nahradKod } from './poznamka/parser.ts';
 
 /** Registrace posluchače DOM; plugin předá registerDomEvent, bez ní jádro volá addEventListener. destroy() posluchače odebere vždy. */
 export type RegistracePosluchace = (cil: EventTarget, typ: string, posluchac: EventListener, volby?: AddEventListenerOptions) => void;
@@ -278,6 +279,7 @@ const omezeneStromy = new WeakMap<StromPoznamky, StromPoznamky>();
 type GeometrieRustu = {
 	cesta: string; slotu: number; roz: ReturnType<typeof rozlozRust>;
 	obal?: ReturnType<typeof obalStromu>;
+	obrazky?: Map<number, Set<string>>;
 	telefon?: {mez: number; vlevo: number; vpravo: number; dole: number};
 };
 const geometrieRustu = new WeakMap<StromPoznamky, GeometrieRustu>();
@@ -293,6 +295,9 @@ interface PanelRustu {
 	letem: boolean;
 	letOtevreni?: Let2d;
 	letKVetvi?: Let2d;
+	poLetuSrovnat?: boolean;
+	vyberOpusten?: boolean;
+	priOtevreni?: boolean;
 	cilPred: number;
 	roz?: ReturnType<typeof rozlozRust>;
 	vrstva: CanvasRenderingContext2D;
@@ -1381,6 +1386,16 @@ function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y:
 	const barvy = barvyPoznamky(u);
 	let kresleno = false;
 	const telefon = uzkaPlochaTelefonu();
+	// Příloha má vlastní bod s náhledem nebo ikonou. V popisku rodiče ponech okolní text.
+	const geometrie = volby.nahled && panelRustu?.uzel === u && !dotaz ? geometrieProRust(u, strom) : null;
+	if (geometrie && !geometrie.obrazky) {
+		const obrazky = new Map<number, Set<string>>();
+		for (const b of strom.uzly) if (b.obrazek) {
+			if (!obrazky.has(b.rodic)) obrazky.set(b.rodic, new Set());
+			obrazky.get(b.rodic)!.add(b.obrazek);
+		}
+		geometrie.obrazky = obrazky;
+	}
 	if (!dotaz) c.save();
 	for (const uzel of strom.uzly) {
 		const j = uzel.id, rodic = roz.rodice[j];
@@ -1414,8 +1429,17 @@ function kresliVetveStromu(c: CanvasRenderingContext2D, u: number, x: number, y:
 		const obrazek = uzel.druh === 'priloha' && uzel.ikona === 'obrazek' && volby.nahled;
 		if ((vlevo ? bx < 0 : bx > sirka) || by - (obrazek ? VYSKA_NAHLEDU : velikost) > vyska || (!hlavniNaTelefonu && by + 2 < 0)) continue;
 		const nahled = obrazek && obrazek(strom, uzel, zneplatniStatiku);
+		let popisek = uzel;
+		const obrazky = geometrie?.obrazky?.get(veta ? uzel.rodic : j);
+		if (obrazky && uzel.text.includes('![[')) {
+			const mimoKod = nahradKod(uzel.text, ' ');
+			const bezVlozeni = uzel.text.replace(VLOZENI_WIKI, (zapis, cil: string, i: number) =>
+				mimoKod[i] === '!' && obrazky.has(cil.trim()) ? '' : zapis).trim();
+			popisek = {...uzel, text: bezVlozeni};
+		}
 		const text = nadpis && strom.jenNadpisy ? volby.textNadpisu?.(cesta[u], uzel) ?? uzel.text
-			: hlavniNaTelefonu ? uzel.text : textPopisku(uzel);
+			: hlavniNaTelefonu ? popisek.text : textPopisku(popisek);
+		if (!text && !nahled) continue;
 		let w = nahled ? SIRKA_NAHLEDU : c.measureText(text).width;
 		let radky: string[] | undefined;
 		if (hlavniNaTelefonu && w > sirka - 8) {
@@ -2119,6 +2143,7 @@ function prepniKartu() {
 	uloz(KLIC.kartaPoznamky, kartaSbalena ? 'sbalena' : 'rozbalena');
 	zavriMenuPanelu();
 	aktualizujKartu();
+	if (typeof panelRustu !== 'undefined' && panelRustu?.vyberOpusten) zachytPosunMapy();
 }
 
 function nactiVolbyPoznamky() {
@@ -2265,32 +2290,48 @@ function vyberRadek(radek: number, znak?: number) {
 		vyberVetevPanelu(panel, nalez, -1, 'text');
 	}
 	// Psaní mění výběr i při příletu, ale nesmí převzít řízení kamery.
+	if (probihaGesto()) return;
 	if (volby.vzhledObsidian && (let_ || pohled3dAktivni && pohled3d!.ladeni.leti)) return;
 	vyberZTextu = { strom, uzel: nalez };
 	ukazVyberZTextu();
 }
 // Let míří dovnitř volné plochy pod lištu a mimo kartu. Viditelnost používá celý záběr volné plochy mimo kartu.
-function plochaCileZTextu(): [number, number, number, number] {
+function plochaVyberu(): ObdelnikPlatna {
 	const [x0, y0, x1, y1] = volnaPlochaPoznamky(true);
 	const lista = koren.querySelector<HTMLElement>('.lista');
-	const vrch = lista && okno.getComputedStyle(lista).visibility === 'visible'
+	const vrch = lista && okno.getComputedStyle?.(lista).visibility === 'visible'
 		? sevri(lista.getBoundingClientRect().bottom - koren.getBoundingClientRect().top, y0, y1) : y0;
+	return [x0, vrch, x1, y1];
+}
+function plochaCileZTextu(): [number, number, number, number] {
+	const [x0, vrch, x1, y1] = plochaVyberu();
 	const ox = Math.min(24, (x1 - x0) / 2), oy = Math.min(24, (y1 - vrch) / 2);
 	return [x0 + ox, vrch + oy, x1 - ox, y1 - oy];
+}
+function viditelnyBod(x: number, y: number, plocha: ObdelnikPlatna, karta: ObdelnikPlatna | null) {
+	return bodVObdelniku(x, y, plocha) && (!karta || !bodVObdelniku(x, y, karta));
 }
 function zastavPohyb2d() {
 	prerusLet();
 	zrusPlynulyZoom();
 }
 let vyberZTextu: { strom: StromPoznamky; uzel: number } | null = null;
-function ukazVyberZTextu() {
-	const p = poznamka, panel = panelRustu, v = vyberZTextu;
+let probihaGesto = () => false;
+function srovnejVyber() {
+	const panel = panelRustu;
+	if (!panel?.strom || panel.vetev < 0 || castTelefonu === 'text' || probihaGesto() || pozastaveno) return;
+	// Klik během příletu změní výběr, ale nedostane vlastní let. Použij aktuální větev i po kliku v mapě.
+	panel.poLetuSrovnat = !!let_;
+	if (!let_) ukazVyberZTextu({strom: panel.strom, uzel: panel.vetev});
+}
+function ukazVyberZTextu(v = vyberZTextu) {
+	const p = poznamka, panel = panelRustu;
 	if (!v || v.strom !== (p?.strom ?? panel?.strom) || v.uzel !== (p?.vybranyUzel ?? panel?.vetev)) return;
 	const j = v.uzel, veta = v.strom.uzly[j].druh === 'veta';
-	const plocha = volnaPlochaPoznamky(true), karta = volby.kartaVyberuNoteMap?.() ?? null;
+	const plocha = plochaVyberu(), karta = volby.kartaVyberuNoteMap?.() ?? null;
 	if (pohled3dAktivni) { pohled3d?.ukazUzelPoznamky(j, plocha, plochaCileZTextu, karta); return; }
 
-	const bodVeVolnePlose = (x: number, y: number) => bodVObdelniku(x, y, plocha) && (!karta || !bodVObdelniku(x, y, karta));
+	const bodVeVolnePlose = (x: number, y: number) => viditelnyBod(x, y, plocha, karta);
 
 	let u: number, k: number, wx: number, wy: number, dx = 0, dy = 0;
 	if (p) {
@@ -2396,6 +2437,7 @@ let listaCasti: HTMLElement | null = null;
 let castTelefonu: CastTelefonu | null = null;
 function nastavCastTelefonu(cast: CastTelefonu | null) {
 	if (cast === castTelefonu) return;
+	if (panelRustu) panelRustu.vyberOpusten = false;
 	if (cast) {
 		if (!listaCasti) {
 			listaCasti = vytvorPrvek(dokument, 'div');
@@ -2424,7 +2466,7 @@ function nastavCastTelefonu(cast: CastTelefonu | null) {
 	}
 	castTelefonu = cast;
 	volby.castTelefonu?.(cast);
-	if (cast === 'map' || cast === 'split') ukazVyberZTextu();
+	if (cast === 'map' || cast === 'split') srovnejVyber();
 }
 function rozmisteniTelefonu() {
 	if (volby.castTelefonu && panelRustu && uzkaPlochaTelefonu()) nastavCastTelefonu(castTelefonu ?? 'text');
@@ -2455,6 +2497,7 @@ function uzelSlotu(strom: StromPoznamky, slot: number) {
 	return slot === 0 ? strom.uzly.find(u => u.id > 0 && !(u.druh === 'nadpis' && u.uroven === 1))?.id ?? -1 : -1;
 }
 function vyberVetevPanelu(panel: PanelRustu, vetev: number, slot: number, zdroj?: 'text') {
+	panel.vyberOpusten = false;
 	panel.slot = slot;
 	panel.vetev = slot >= 0 && panel.strom ? uzelSlotu(panel.strom, slot) : vetev;
 	if (!zdroj) vyberZTextu = null;
@@ -2476,6 +2519,22 @@ function cilPanelu(u: number, prahy = prahyRustu(u)) {
 	const x = sirka / 2 + (fx - sirka / 2) / s - px[u] * k;
 	const y = vyska / 2 + (fy - vyska / 2) / s - py[u] * k;
 	return { k, x, y };
+}
+// Až po příletu známe skutečné rozměry vykreslených nadpisů. Posun stačí jen tam,
+// kde se do záběru vejdou společně. Měřítko a rozložení větví zůstanou stejné.
+function srovnejPopisky(panel: PanelRustu) {
+	panel.priOtevreni = false;
+	if (!panel.letem || panel.vetev >= 0 || jeTelefon() || probihaGesto()) return;
+	const boxy = popiskyStromu.filter(b => b.u === panel.uzel);
+	if (!boxy.length) return;
+	const [x0,y0,x1,y1] = volnaPlochaPoznamky();
+	const posun = (od: number, po: number) => od <= po ? sevri(0, od, po) : 0;
+	const dx = posun(x0 - Math.min(...boxy.map(b => b.x0)), x1 - Math.max(...boxy.map(b => b.x1)));
+	const dy = posun(y0 - Math.min(...boxy.map(b => b.y0)), y1 - Math.max(...boxy.map(b => b.y1)));
+	if (!dx && !dy) return;
+	const s = meritkoZ(panel.uzel);
+	pohled.x += dx / s; pohled.y += dy / s;
+	kresliStatiku();
 }
 function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
 	if (u < 0 || typ[u] !== 1 || pozastaveno || (!volby.pozadujStrom && !volby.nactiStrom)) return;
@@ -2508,6 +2567,7 @@ function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
 	naplnPanel();
 	volby.nacitaPoznamku?.(cesta[u]);
 	if (letet) {
+		panel.priOtevreni = true;
 		panel.letOtevreni = let_ = {od: {...pohled}, cil: cilPanelu(u, prahy), start: performance.now(), trvani: TRVANI_PONORU,
 			kotva: [px[u],py[u]], maxLn: Math.log(MAX_POMER_SNIMKU), poTe: aktualizujCelek};
 	}
@@ -2882,6 +2942,14 @@ function snimek(cas: number) {
 	// typeof: testy vyřezávají snímek ze zdroje bez stavu Note map
 	if (typeof krokZoomu === 'function' && krokZoomu()) dalsi = true;
 	if (statikaSpinava) kresliStatiku();
+	if (!let_ && typeof panelRustu !== 'undefined' && panelRustu?.strom) {
+		if (panelRustu.priOtevreni) srovnejPopisky(panelRustu);
+		if (panelRustu.poLetuSrovnat) {
+			panelRustu.poLetuSrovnat = false;
+			srovnejVyber();
+			if (let_) dalsi = true;
+		}
+	}
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 	ctx.globalCompositeOperation = 'source-over';
 	ctx.globalAlpha = 1;
@@ -3017,6 +3085,7 @@ function krokZoomu(): boolean {
 		// mez omezK: zbytek kroku by nic nezměnil
 		if (Math.abs(z.ln) < 1e-9 || pohled.k === pred) frontaZoomu.shift();
 	}
+	if (!probihaGesto()) zachytPosunMapy();
 	return frontaZoomu.length > 0 || cilSevreni !== null;
 }
 function prerusLet() {
@@ -3275,11 +3344,30 @@ function sledujKlavesnici(): 'klavesnice' | 'drzena' | 'konec' | 'ne' {
 	if (nezakryta) nezakryta.pomer = Math.max(0, vyska - vyskaKorene) / jmenovatel;
 	return 'klavesnice';
 }
+function bodVyberu(panel: PanelRustu) {
+	if (!panel.strom || panel.vetev < 0) return null;
+	const u = panel.uzel, roz = geometrieProRust(u, panel.strom).roz;
+	return polohaVetvePanelu(u, panel.strom.uzly[panel.vetev], roz, prahyRustu(u), pohled.k);
+}
+// Překryvy měříme při ručním pohybu. V okamžiku resize už má DOM nové rozměry.
+function zachytPosunMapy() {
+	if (!panelRustu || panelRustu.vetev < 0 || castTelefonu === 'text') return;
+	const bod = bodVyberu(panelRustu);
+	panelRustu.vyberOpusten = !bod || !viditelnyBod(bod.x, bod.y, plochaVyberu(), volby.kartaVyberuNoteMap?.() ?? null);
+}
+function vyberNaPlatne(panel: PanelRustu) {
+	if (!panel.strom || panel.vetev < 0) return false;
+	if (let_ || castTelefonu === 'text') return true;
+	if (panel.vyberOpusten) return false;
+	const bod = bodVyberu(panel);
+	return bod && bodVObdelniku(bod.x, bod.y, [0, 0, sirka, vyska]);
+}
 // převzetí rozměru kořene (nebo držené nezakryté plochy): nová plocha, první fit, nebo přepočet orientace
 function prevezmiRozmer() {
 	let predchozi = { ...pohled };
 	const [puvodniSirka, puvodniVyska] = plochaPohledu;
 	const puvodniOtoceni = otoceno, puvodniNatazeni = natazeni;
+	const srovnat = typeof panelRustu !== 'undefined' && panelRustu && !probihaGesto() && vyberNaPlatne(panelRustu);
 	zmenVelikost();
 	if (pozastaveno) return;
 	if (!fitHotov) { prvniFit(); return; }
@@ -3310,6 +3398,7 @@ function prevezmiRozmer() {
 	// Rozpracované gesto má souřadnice ze staré plochy a po resize by obnovený pohled přepsalo.
 	zrusDrzeni(); zrusGesto();
 	pohled3d?.obnovVelikost();
+	if (srovnat) srovnejVyber();
 	zneplatniStatiku();
 }
 // konec klávesnice hlášený viewportem (nebo zjištěný časovačem držení) zpracuje rozměr hned (kořen se mohl mezitím změnit)
@@ -3323,11 +3412,13 @@ function poZmeneViewportu() {
 function naslouchej<K extends keyof GlobalEventHandlersEventMap>(cil: EventTarget, typ: K, fn: (udalost: GlobalEventHandlersEventMap[K]) => void, dalsi?: AddEventListenerOptions) { posluchace.push({ cil, typ, fn: fn as EventListener, volby: dalsi }); registruj(cil, typ, fn as EventListener, dalsi); }
 function napojOvladani() {
 	const ukazatele = new Map<number, { x: number; y: number }>();
+	probihaGesto = () => ukazatele.size > 0;
 	let tazeni = false, start: { x: number; y: number; px: number; py: number; prerusenyLet?: Let2d | null } | null = null, sevreni: { d: number; k: number; sx: number; sy: number; px: number; py: number } | null = null, posledniTap = { cas: 0, x: 0, y: 0, uzel: -1 };
 	zrusGesto = () => { posledniTap.cas = 0; ukazatele.clear(); start = null; sevreni = null; tazeni = false; platno.classList.remove('tahnu'); if (typeof zrusPlynulyZoom === 'function') zrusPlynulyZoom(); };   // pointerup po pauze pak nic nevybere
 	naslouchej(platno, 'pointerdown', (e) => {
 		if (e.button !== 0) return;   // jen primární tlačítko: dotyk a hrot pera mají 0, pravé a prostřední myši i tlačítko pera ne (review B3d r2)
 		if (uOkrajeObrazovky(e)) return;   // okraj obrazovky nech Obsidianu (swipe panelů): bez zachycení, tažení i podržení
+		if (typeof panelRustu !== 'undefined' && panelRustu) panelRustu.poLetuSrovnat = panelRustu.priOtevreni = false;
 		const prerusenyLet = prerusLet();   // gesto přebírá právě zobrazený pohled, bez dalšího kroku letu
 		if (typeof zrusPlynulyZoom === 'function') zrusPlynulyZoom();   // nové gesto začíná z právě zobrazeného pohledu (tažení počítá od start.px, zbytek kroku by ho posunul)
 		platno.setPointerCapture(e.pointerId);
@@ -3392,6 +3483,7 @@ function napojOvladani() {
 			zaradZoom(c.mx, c.my, c.k / pohled.k);
 		}
 		if (ukazatele.size === 0) {
+			if (tazeni && typeof panelRustu !== 'undefined' && panelRustu) zachytPosunMapy();
 			if (!tazeni && start && e.type === 'pointerup') {
 				const ted = performance.now();
 				const [x, y] = bodPlatna(e);

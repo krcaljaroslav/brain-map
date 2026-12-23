@@ -98,7 +98,9 @@ Pokud je ve složce pluginu testovací seznam `parita-seznam.json`, příkaz mí
 ## Známá omezení
 
 - Strom složek a souborů je snímek. Změny struktury načti přes **Refresh map**. Otevřená Note map sleduje změny textu automaticky.
-- Ve 2D a v části Text na telefonu se v jednom pohledu sdílí až 24 náhledů místních obrázků. Obrázek vlož zápisem `![[foto.jpg]]` nebo přímo v Markdownu jako `![](foto.jpg)`. Vzdálené, chybějící a nečitelné obrázky i jiné přílohy mají ikonu. Ve 3D se zobrazují ikony. U velkých poznámek mohou chybět větve jednotlivých vět.
+- Má-li poznámka víc než 16 hlavních sekcí, další se ve 2D vějíři tísní na společném výhonku „+N“. U desítek sekcí se vejde popisek jen k některým. Na telefonu vyber sekci v části **Text**, na PC či tabletu do ní umísti kurzor v editoru.
+- Mapa ve 2D a část Text na telefonu sdílejí náhledy prvních 24 místních obrázků načtených v daném pohledu. Další mají ikonu. Obrázek vlož zápisem `![[foto.jpg]]` nebo přímo v Markdownu jako `![](foto.jpg)`. Vzdálené, chybějící a nečitelné obrázky i jiné přílohy mají ikonu. Ve 3D se zobrazují ikony. U velkých poznámek mohou chybět větve jednotlivých vět.
+- Když po návratu na 0.2.4 uložíš nastavení, ztratíš dvě volby přidané v 0.3.0 (při jakém přiblížení se ukážou výhonky a zda je karta poznámky sbalená).
 - Náhledy mají bílý podklad. Bílá kresba na průhledném pozadí na něm může zaniknout.
 - Hledání prochází názvy, ne obsah poznámek, a ukáže nejvýše 12 výsledků.
 - **Dependencies** ve 3D vykreslí nejvýše 3 000 křivek, procento se pak počítá z tohoto stropu. Ve 3D se výběr přepočítá, až se kamera zastaví. Číslo vedle volby ukazuje vykreslené z těch v záběru.

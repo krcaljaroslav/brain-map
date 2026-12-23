@@ -691,7 +691,25 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 	let rozdelene: number[] = [];
 	const podsvicene = new Set<HTMLElement>();
 	let usek: [HTMLElement, HTMLElement] | null = null, strom: StromPoznamky | null = null, pocetRadku = 0;
-	let posledniPosun = 0, poZobrazeni = 0;
+	let posledniPosun = 0, poZobrazeni = 0, poSkryti = false;
+	let opusten = false, cekaNaRadek = false;
+	// scroll může dorazit až po další dávce. Vlastní posuny zapisujeme hned po změně.
+	const zachytPosun = () => {
+		if (!panel.clientHeight) return;
+		// Při návratu prohlížeč ořízne starý posun na výšku dosud vložených dávek.
+		if (poSkryti) {
+			poSkryti = false;
+			posledniPosun = panel.scrollTop;
+			return;
+		}
+		if (panel.scrollTop === posledniPosun) return;
+		posledniPosun = panel.scrollTop;
+		cteny = null; poZobrazeni = 0;
+		if (!vybrany) return;
+		const r = usek?.[0].getBoundingClientRect();
+		const vrch = panel.getBoundingClientRect().top + panel.clientTop;
+		opusten = !r || r.top < vrch || r.bottom > vrch + panel.clientHeight;
+	};
 	const odpojit: (() => void)[] = [];
 	if (vyberRadek) {
 		function sleduj<K extends keyof HTMLElementEventMap>(cil: HTMLElement, typ: K, fn: (e: HTMLElementEventMap[K]) => void) {
@@ -708,7 +726,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 		sleduj(telo, 'pointercancel', () => { stisk = null; });
 		sleduj(panel, 'scroll', () => {
 			if (stisk && panel.scrollTop !== stisk.scroll) stisk = null;
-			if (telefon && panel.clientHeight) posledniPosun = panel.scrollTop;
+			zachytPosun();
 		});
 		sleduj(telo, 'click', e => {
 			const pred = stisk;
@@ -736,16 +754,44 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 		setCssStyles(carka, { top: `${od.top - zaklad}px`, height: `${Math.max(0, po.bottom - od.top)}px` });
 		carka.hidden = false;
 	};
-	// šířka panelu se mění s oknem (zalomení řádků): čárku přepočítat
+	// Dávky mění výšku těla. Výběr hlídáme jen při změně výřezu panelu.
+	let sirkaPanelu = 0, vyskaPanelu = 0;
+	let castPanelu: string | undefined;
+	const obnovPoZobrazeni = () => {
+		if (!poZobrazeni || !panel.clientHeight || panel.hasAttribute('aria-busy')) return;
+		panel.scrollTop = poZobrazeni;
+		posledniPosun = panel.scrollTop;
+		poZobrazeni = 0;
+	};
 	const OknoObserver = dokument.defaultView?.ResizeObserver;
 	const pozorovatel = OknoObserver && new OknoObserver(() => {
-		if (poZobrazeni && panel.clientHeight && !panel.hasAttribute('aria-busy')) {
-			panel.scrollTop = poZobrazeni;
-			poZobrazeni = 0;
+		if (poSkryti) zachytPosun();
+		const sirka = panel.clientWidth, vyska = panel.clientHeight;
+		const cast = panel.dataset.castTelefonu;
+		const split = cast === 'split' && castPanelu !== cast;
+		castPanelu = cast;
+		if (split) opusten = false;
+		const zmena = !opusten && (split || sirka !== sirkaPanelu || vyska !== vyskaPanelu || cekaNaRadek);
+		sirkaPanelu = sirka; vyskaPanelu = vyska;
+		// Při výměně textu může cílová dávka ještě chybět. Ruční posun čekání zruší.
+		cekaNaRadek = zmena && vyska > 0 && !!vybrany && !usek;
+		if (zmena && usek && vyska) {
+			const r = usek[0].getBoundingClientRect();
+			const vrch = panel.getBoundingClientRect().top + panel.clientTop;
+			const dole = vrch + vyska;
+			const mezera = Math.min(8, Math.max(0, vyska - r.height));
+			if (r.height > vyska) {
+				if (r.bottom <= vrch || r.top >= dole) panel.scrollTop += r.top - vrch;
+			} else if (r.top < vrch) panel.scrollTop += r.top - vrch - mezera;
+			else if (r.bottom > dole) panel.scrollTop += r.bottom - dole + mezera;
+			posledniPosun = panel.scrollTop;
+			cteny = null; poZobrazeni = 0;
 		}
+		obnovPoZobrazeni();
 		umistiCarku();
 	});
 	pozorovatel?.observe(telo);
+	pozorovatel?.observe(panel);
 	// řádek zpět na celý text (po výběru věty)
 	const obnov = () => {
 		for (const r of rozdelene) { const radek = radky.get(r), rozbor = rozbory.get(r); if (radek && rozbor) radek.replaceChildren(...uzlyRadku(dokument, rozbor, 0, rozbor.text.length)); }
@@ -852,6 +898,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 			panel.removeAttribute('aria-busy');
 		}
 		vybrany = null; kotva = null; cteny = null;
+		opusten = cekaNaRadek = poSkryti = false;
 		posledniPosun = poZobrazeni = 0;
 	};
 	const vyprazdni = () => {
@@ -886,6 +933,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 			cekaji.delete(od);
 			if (davkovat && !nouze) yield* pripravDavku(zdroj, bloky, od, po, hotove, znacky);
 			// Příprava může předat řízení prstu. Posun čteme až těsně před vložením.
+			if (davkovat) zachytPosun();
 			const posun = davkovat ? panel.scrollTop : 0;
 			if (davkovat && kotva !== null && posun !== kotva) kotva = null;
 			const vyska = kotva === null && posun > 0 && obal.getBoundingClientRect().top <= panel.getBoundingClientRect().top + panel.clientTop
@@ -915,6 +963,7 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 				oznac(vybrany, kotva !== null);
 				if (kotva !== null) kotva = panel.scrollTop;
 			}
+			if (telefon && panel.clientHeight) posledniPosun = panel.scrollTop;
 			yield;
 		}
 	}
@@ -951,12 +1000,15 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 		},
 		ukaz(novyStrom: StromPoznamky, soubor: ObsahPanelu | null): void {
 			const stejna = telefon && strom?.cesta === novyStrom.cesta;
+			const ponechatMisto = stejna && opusten;
 			const posun = stejna ? panel.scrollTop : 0;
 			const skryty = stejna && !panel.clientHeight ? posledniPosun || poZobrazeni : 0;
 			const misto = stejna && soubor ? mistoCteni(soubor.text) : null;
 			zastav(); vyprazdni();
+			opusten = ponechatMisto;
 			cteny = misto;
 			poZobrazeni = skryty;
+			poSkryti = skryty > 0;
 			if (novyStrom.jenNadpisy && soubor) soubor = souborProNadpisy(soubor);
 			nazev.textContent = novyStrom.uzly[0]?.text ?? '';
 			poznamka.hidden = !novyStrom.jenNadpisy;
@@ -977,6 +1029,8 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 					if (kroky.next().done) {
 						snimek = undefined;
 						panel.removeAttribute('aria-busy');
+						// Návrat do Textu během dávek. Zrušení aria-busy samo nezmění výšku.
+						obnovPoZobrazeni();
 						return;
 					}
 				} while (radky.size === pred && okno.performance.now() < doKdy);
@@ -985,9 +1039,13 @@ export function vytvorPanelTextu(dokument: Document, texty: TextyPanelu, vyberRa
 			snimek = okno.requestAnimationFrame(pokracuj);
 		},
 		vyber(uzel: UzelPoznamky | null, rolovat = true): void {
-			if (rolovat) { cteny = null; poZobrazeni = 0; }
+			// Po ukaz() obnovuje první tichý výběr zvýraznění téže poznámky.
+			cekaNaRadek = false;
+			if (rolovat || vybrany) { opusten = false; cteny = null; poZobrazeni = 0; }
+			if (!uzel) opusten = false;
 			vybrany = uzel;
 			oznac(uzel, rolovat);
+			if (panel.clientHeight) posledniPosun = panel.scrollTop;
 			kotva = rolovat ? panel.scrollTop : null;
 		},
 		skryj(): void {

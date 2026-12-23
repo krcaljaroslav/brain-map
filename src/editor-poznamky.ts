@@ -128,7 +128,7 @@ export class EditorPoznamky {
   private chybaCteni(cesta: string) {
     if (this.ohlasene.has(cesta)) return;
     this.ohlasene.add(cesta);
-    new Notice(this.texty.cteni);
+    new Notice(this.app.vault.getFileByPath(cesta) ? this.texty.cteni : this.texty.staryStrom);
   }
 
   async nacti(cesta: string, _duvod: 'klik' | 'rust', signal: AbortSignal) {

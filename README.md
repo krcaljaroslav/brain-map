@@ -98,7 +98,9 @@ If the plugin folder contains a test list named `parita-seznam.json`, the comman
 ## Known limitations
 
 - The folder and file tree is a snapshot. Use **Refresh map** for structural changes. An open Note map follows text changes automatically.
-- 2D and the phone text panel share up to 24 local image previews per view. Use a wiki embed like `![[photo.jpg]]` or a direct Markdown link like `![](photo.jpg)`. Remote, missing or unreadable images and other attachments keep their icons. The 3D map uses icons. Very large notes may omit sentence branches.
+- In the 2D fan, main sections beyond the first 16 crowd onto a single `+N` shoot. With dozens of sections, only some labels fit. On a phone, select the section in **Text**. On a desktop or tablet, move the editor cursor to that section.
+- The 2D map and the phone text panel share previews for the first 24 local images requested in each view. Later images keep their icons. Use a wiki embed like `![[photo.jpg]]` or a direct Markdown link like `![](photo.jpg)`. Remote, missing or unreadable images and other attachments keep their icons. The 3D map uses icons. Very large notes may omit sentence branches.
+- Saving settings in 0.2.4 after a downgrade drops the two options added in 0.3.0 (when shoots appear and whether the note card is collapsed).
 - Previews have a white background. White artwork on a transparent background may disappear.
 - Search matches names, not note contents, and shows at most 12 results.
 - **Dependencies** in 3D draws at most 3,000 curves; the percentage then applies to that limit. In 3D the selection updates once the camera stops. The count next to the option shows drawn of in view.

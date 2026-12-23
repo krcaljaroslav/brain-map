@@ -59,9 +59,11 @@ export function textyHistorie(): TextyHistorie { return TEXTY_HISTORIE_EN; }
 export function textyNoteMap(jazyk: string) {
   return jazykWebu(jazyk) === 'cs'
     ? { ...ceskeTextyNoteMap(), casOtevreni: 'Otevření Note map', upravit: 'Upravit', panelTextu: 'Text poznámky (jen ke čtení)', cteni: 'Poznámku se nepodařilo načíst.', otevreni: 'Editor poznámky se nepodařilo otevřít.',
+      staryStrom: 'Poznámka už na této cestě není. Strom je zastaralý. Obnov ho přes Refresh map.',
       zmenaPriUkladani: 'Během ukládání se text změnil. Editor zůstává otevřený.',
       ulozeni: 'Poznámku se nepodařilo uložit. Editor zůstává otevřený.' }
     : { ...vychoziTextyNoteMap(), casOtevreni: 'Open Note map', upravit: 'Edit', panelTextu: 'Note text (read only)', cteni: 'Could not read the note.', otevreni: 'Could not open the note editor.',
+      staryStrom: 'The note is no longer at this path. The file tree is out of date. Use Refresh map to update it.',
       zmenaPriUkladani: 'The note changed while saving. The editor remains open.',
       ulozeni: 'Could not save the note. The editor remains open.' };
 }
