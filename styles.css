@@ -304,6 +304,19 @@
 }
 
 /* Text v listu telefonu. Spodní karta i překryv hostitele se měří vůči témuž kořeni. */
+/* Karta i text následují za Nastavením ve stejné vrstvě. Měřidlo musí být nad oběma. */
+.mozek-koren.mozek-telefon.s-obalem-telefonu .nastaveni {
+	z-index: 4;
+	max-height: calc(100% - 68px - max(var(--mozek-prekryv-dole, 0px), var(--mozek-odsazeni-dole, 0px)));
+}
+/* Přepínač částí schová lištu. Zůstane její původní tlačítko s přístupným názvem. */
+.mozek-koren.mozek-telefon[data-cast-telefonu] .lista button[aria-controls^="mozek-nastaveni-"] {
+	visibility: visible; position: absolute; top: 4px; right: 4px; width: 44px; height: 44px;
+	padding: 0; font-size: 0;
+}
+.mozek-koren.mozek-telefon[data-cast-telefonu] .lista button[aria-controls^="mozek-nastaveni-"]::before {
+	content: "⚙"; font-size: 22px;
+}
 @container (max-height: 500px) and (min-width: 600px) {
 	/* Ve 3D se do jediné řady vedle úrovní nevejde ani hlavička se dvěma tlačítky. */
 	.mozek-koren.mozek-telefon.pohled-3d .panel.s-notemap { flex-wrap: wrap; }

@@ -295,7 +295,7 @@ interface PanelRustu {
 	letem: boolean;
 	letOtevreni?: Let2d;
 	letKVetvi?: Let2d;
-	poLetuSrovnat?: boolean;
+	poLetuSrovnat?: boolean | 'karta';
 	vyberOpusten?: boolean;
 	posledniCast?: CastTelefonu;
 	priOtevreni?: boolean;
@@ -2044,7 +2044,8 @@ function otevriPoznamku(cestaPoznamky: string, strom: StromPoznamky): boolean {
 	// Note map ve 3D (C1): let, kreslení a popisky dělá mozek3d.ts nad týmž rozložením; sdílený zůstává stav poznámky, panel
 	// a ovládání úrovní. Volná plocha se čte až při záběru, panel hostitele už leží nad mapou.
 	if (pohled3dAktivni) {
-		if (pohled3d!.otevriPoznamku({ uzel: u, strom, roz, barvy: () => barvyPoznamky(poznamka ? poznamka.uzel : u), plocha: volnaPlochaPoznamky })) return true;
+		if (pohled3d!.otevriPoznamku({ uzel: u, strom, roz, barvy: () => barvyPoznamky(poznamka ? poznamka.uzel : u),
+			plocha: volnaPlochaPoznamky, editorVedle: !!volby.vzhledObsidian && !volby.castTelefonu })) return true;
 		zavriPoznamku(false);
 		return false;
 	}
@@ -2140,10 +2141,16 @@ function aktualizujKartu() {
 	if (cesta) { if (rezim) cesta.title = cesta.textContent ?? ''; else cesta.removeAttribute('title'); }
 }
 function prepniKartu() {
+	const panel = typeof panelRustu !== 'undefined' && panelRustu;
+	const rozbaleni = kartaSbalena && panel && !panel.vyberOpusten && volby.vzhledObsidian && !volby.castTelefonu &&
+		!pohled3dAktivni && !probihaGesto();
+	const bod = rozbaleni && !let_ && bodVyberu(panel);
+	const videt = bod && viditelnyBod(bod.x, bod.y, plochaVyberu(bod.x), volby.kartaVyberuNoteMap?.() ?? null);
 	kartaSbalena = !kartaSbalena;
 	uloz(KLIC.kartaPoznamky, kartaSbalena ? 'sbalena' : 'rozbalena');
 	zavriMenuPanelu();
 	aktualizujKartu();
+	if (rozbaleni && (let_ || videt)) srovnejVyber(true);
 	if (typeof panelRustu !== 'undefined' && panelRustu?.vyberOpusten) zachytPosunMapy();
 }
 
@@ -2299,6 +2306,8 @@ function vyberRadek(radek: number, znak?: number, predPsanim?: UzelPoznamky | nu
 	}
 	// Psaní mění výběr i při příletu, ale nesmí převzít řízení kamery.
 	if (probihaGesto()) return;
+	// Snímek po doletu čte aktuální větev, i když se mezitím změnil strom.
+	if (panel && let_ && volby.vzhledObsidian && !volby.castTelefonu) panel.poLetuSrovnat = true;
 	if (volby.vzhledObsidian && (let_ || pohled3dAktivni && pohled3d!.ladeni.leti)) return;
 	vyberZTextu = { strom, uzel: nalez };
 	ukazVyberZTextu();
@@ -2333,14 +2342,23 @@ function zastavPohyb2d() {
 }
 let vyberZTextu: { strom: StromPoznamky; uzel: number } | null = null;
 let probihaGesto = () => false;
-function srovnejVyber() {
+function srovnejVyber(poRozbaleni = false) {
 	const panel = panelRustu;
 	if (!panel?.strom || panel.vetev < 0 || castTelefonu === 'text' || probihaGesto() || pozastaveno) return;
 	// Klik během příletu změní výběr, ale nedostane vlastní let. Použij aktuální větev i po kliku v mapě.
-	panel.poLetuSrovnat = !!let_;
-	if (!let_) ukazVyberZTextu({strom: panel.strom, uzel: panel.vetev});
+	if (let_) {
+		// Rozbalení nesmí přepsat čekající změnu řádku, ta platí i mimo kartu.
+		panel.poLetuSrovnat = poRozbaleni ? panel.poLetuSrovnat || 'karta' : true;
+		return;
+	}
+	panel.poLetuSrovnat = false;
+	if (poRozbaleni) {
+		const bod = bodVyberu(panel), karta = volby.kartaVyberuNoteMap?.();
+		if (!bod || !karta || !bodVObdelniku(bod.x, bod.y, karta)) return;
+	}
+	ukazVyberZTextu({strom: panel.strom, uzel: panel.vetev}, poRozbaleni);
 }
-function ukazVyberZTextu(v = vyberZTextu) {
+function ukazVyberZTextu(v = vyberZTextu, poRozbaleni = false) {
 	const p = poznamka, panel = panelRustu;
 	if (!v || v.strom !== (p?.strom ?? panel?.strom) || v.uzel !== (p?.vybranyUzel ?? panel?.vetev)) return;
 	const j = v.uzel, veta = v.strom.uzly[j].druh === 'veta';
@@ -2375,7 +2393,7 @@ function ukazVyberZTextu(v = vyberZTextu) {
 
 	const s = meritkoZ(u), cx = sirka / 2, cy = vyska / 2;
 	const x = cx + (wx * k + pohled.x - cx) * s + dx, y = cy + (wy * k + pohled.y - cy) * s + dy;
-	const [xCile, yCile] = cilMimoKartu(x, y, plochaCileZTextu(), karta);
+	const [xCile, yCile] = cilMimoKartu(x, y, poRozbaleni ? plochaVyberu(x) : plochaCileZTextu(), karta);
 	const cil = { k, x: pohled.x + (xCile - x) / s, y: pohled.y + (yCile - y) / s };
 	zastavPohyb2d();
 	const letVetve: Let2d = { od: { ...pohled }, cil, start: performance.now(), trvani: TRVANI_PONORU,
@@ -2964,8 +2982,9 @@ function snimek(cas: number) {
 	if (!let_ && typeof panelRustu !== 'undefined' && panelRustu?.strom) {
 		if (panelRustu.priOtevreni) srovnejPopisky(panelRustu);
 		if (panelRustu.poLetuSrovnat) {
+			const poRozbaleni = panelRustu.poLetuSrovnat === 'karta';
 			panelRustu.poLetuSrovnat = false;
-			srovnejVyber();
+			srovnejVyber(poRozbaleni);
 			if (let_) dalsi = true;
 		}
 	}
@@ -3528,6 +3547,7 @@ function napojOvladani() {
 	naslouchej(platno, 'pointerup', konec);
 	naslouchej(platno, 'pointercancel', konec);
 	naslouchej(platno, 'wheel', (e) => {
+		if (typeof panelRustu !== 'undefined' && panelRustu && volby.vzhledObsidian && !volby.castTelefonu) panelRustu.poLetuSrovnat = false;
 		prerusLet();
 		posledniTap.cas = 0;
 		e.preventDefault();

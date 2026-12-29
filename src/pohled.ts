@@ -255,6 +255,10 @@ export class MozekPohled extends ItemView {
 
     // Karta mění výšku i bez změny rozměru listu (výběr větve, sbalení).
     let koren: HTMLElement | null = null, karta: HTMLElement | null = null;
+    const zobrazObal = (zobrazit: boolean) => {
+      obal.hidden = !zobrazit;
+      koren?.classList.toggle('s-obalem-telefonu', zobrazit);
+    };
     const ramKarty = () => karta && !karta.hidden ? karta.getBoundingClientRect() : null;
     // Překryv hostitele se mění i bez resize karty. Přičte ho přímo CSS.
     const odsad = () => obal.style.setProperty('--obal-vyska-karty', (ramKarty()?.height ?? 0) + 'px');
@@ -277,7 +281,7 @@ export class MozekPohled extends ItemView {
         radek = 0;
         upravit.disabled = true;
         panel.nacita(cesta);
-        obal.hidden = false;
+        zobrazObal(true);
         odsad();
       },
       otevrenaPoznamka: strom => {
@@ -288,11 +292,11 @@ export class MozekPohled extends ItemView {
         if (!strom || !obsah) {
           upravit.disabled = true;
           panel.skryj();
-          obal.hidden = true;
+          zobrazObal(false);
           return;
         }
         upravit.disabled = false;
-        obal.hidden = false;
+        zobrazObal(true);
         panel.ukaz(strom, obsah);
         odsad();
       },

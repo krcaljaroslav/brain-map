@@ -16,7 +16,7 @@ type Volno = (x0: number, y0: number, x1: number, y1: number) => boolean;
 interface Let3d { zachovejCil?: boolean; start: number; trvani: number; odKam: number[]; doKam: number[]; odCile: number[]; doCile: number[]; poTe: (() => void) | null; orientace: { osa: number[]; uhel: number }; odD: number; doD: number; bezpecnaD: number; konecPuvodni: number; lokalniNahoru: number[]; t?: number; navaz: { t0: number; cil: number[]; d: number } }
 export interface Kamera3d { kam: number[]; cil: number[]; nahoru: number[] }
 /** Note map ve 3D (C1): co dodá mapa.ts při otevření - strom a rozložení (rozlozeni.ts), barvy hlavních větví jako 2D, volná plocha pro popisky. */
-export interface VstupPoznamky3d { uzel: number; strom: StromPoznamky; roz: RozlozeniNoteMap; barvy(): readonly string[]; plocha(): readonly [number, number, number, number] }
+export interface VstupPoznamky3d { uzel: number; strom: StromPoznamky; roz: RozlozeniNoteMap; editorVedle?: boolean; barvy(): readonly string[]; plocha(): readonly [number, number, number, number] }
 interface StavNoteMap3d extends VstupPoznamky3d {
  /** světové jednotky na jednotku rozložení; pocatek = posuvný počátek (bod poznámky ve světě), k němu jsou pozice i kamera Note map */
  s: number; pocatek: number[]; zLok: Float64Array; alfa: Float32Array; dosah: number;
@@ -34,7 +34,7 @@ interface LetNoteMap3d { start: number; trvani: number; e: number; qDelka: numbe
  /** další sledované body úseku (vybraný uzel Note map, když je po celý úsek před okem): strop kroku hlídá i jejich hloubku */
  sledovane: number[][];
  /** druhý úsek letu po bezpečném mezizáběru (kotva u roviny oka nebo za ní), jinak null; konec = požadovaná cílová kamera a kotva celého letu */
- dalsi: { doK: Kamera3d; kotva: number[] } | null; konec: { kamera: Kamera3d; kotva: number[] } }
+ dalsi: { doK: Kamera3d; kotva: number[] } | null; konec: { kamera: Kamera3d; kotva: number[]; editorVedle: boolean } }
 
 // Historie listu nesmí dodat NaN, extrémní souřadnice ani degenerovanou bázi kamery.
 export function platnaKamera3d(stav: unknown): Kamera3d | null {
@@ -1617,9 +1617,9 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 	// nebo za ní (po ruční rotaci nebo posunu) = bezpečný mezizáběr: směr a cíl cílové kamery, vzdálenost aspoň 1,25× rozestup
 	// obou cílů, takže výchozí cíl leží před okem v ≥ 0,2 vzdálenosti. První úsek drží kotvu (nebo výchozí cíl), druhý kotvu (nebo
 	// cílový cíl); oba konce každého úseku jsou skutečné kamery, let tak na začátku ani na konci neskočí.
-	function zacniLetNm(doK: Kamera3d, A: number[], navrat: boolean, poTe: ((dokonceno: boolean) => void) | null) {
+	function zacniLetNm(doK: Kamera3d, A: number[], navrat: boolean, poTe: ((dokonceno: boolean) => void) | null, editorVedle = false) {
 		let_ = null!; kotvaKrouzeni = null!;
-		const od = { kam: kam.slice(), cil: cil.slice(), nahoru: nahoru.slice() }, konec = { kamera: kopieKamery(doK), kotva: A.slice() };
+		const od = { kam: kam.slice(), cil: cil.slice(), nahoru: nahoru.slice() }, konec = { kamera: kopieKamery(doK), kotva: A.slice(), editorVedle };
 		if (bezpecnaKotva(od, A) && bezpecnaKotva(doK, A)) letNm = usekLetuNm(od, doK, A, null, konec, navrat, poTe);
 		else {
 			const dDo = delka(sub(doK.kam, doK.cil)), dm = Math.max(dDo, delka(sub(od.cil, doK.cil)) * 1.25);
@@ -1689,14 +1689,17 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 			dOtevreni: 1, vybrany: -1, navrat: false, mvp: null, bodX: new Float64Array(n).fill(NaN), bodY: new Float64Array(n).fill(NaN), vysledek: null, snimek: -1, tKrouzeni: 0, buf: vytvorBufferDendritu(), verze: 0,
 			posun: [0, 0, 0], stredPlochy: null };
 		sestavGeometriiNm();
+		letOtevreniNm(nm, v.editorVedle);
+		return true;
+	}
+	function letOtevreniNm(p: StavNoteMap3d, editorVedle = false) {
 		// záběr otevření: zepředu (jako 2D), obal Note map do NOTE_MAP_3D.zaber volné plochy, střed obalu do středu volné plochy
-		const p = nm, P = poziceUzlu(p.uzel), [x0, y0, x1, y1] = p.roz.obal, [fx0, fy0, fx1, fy1] = p.plocha();
+		const P = poziceUzlu(p.uzel), [x0, y0, x1, y1] = p.roz.obal, [fx0, fy0, fx1, fy1] = p.plocha();
 		const d = Math.max((x1 - x0) * p.s * meritkoCss / (NOTE_MAP_3D.zaber * Math.max(1, fx1 - fx0)), (y1 - y0) * p.s * meritkoCss / (NOTE_MAP_3D.zaber * Math.max(1, fy1 - fy0)));
 		const [qx, qy] = stredPlochyNm(), c = [P[0] + (x0 + x1) / 2 * p.s - qx * d, P[1] - (y0 + y1) / 2 * p.s - qy * d, P[2]];
 		p.dOtevreni = d;
 		spinave = true;
-		zacniLetNm({ kam: [c[0], c[1], c[2] + d], cil: c, nahoru: [0, 1, 0] }, P, false, null);
-		return true;
+		zacniLetNm({ kam: [c[0], c[1], c[2] + d], cil: c, nahoru: [0, 1, 0] }, P, false, null, editorVedle);
 	}
 	// ponor na úroveň sémantického zoomu (Headings / Bullets / Sentences): kotva = vybraný uzel Note map (jinak cíl kamery) do
 	// středu volné plochy, vzdálenost podle z, směr pohledu zůstane
@@ -1778,7 +1781,9 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		// jen jiný rozměr plátna (meritkoCss, střed volné plochy i bod stejné): běžící let i kroužení beze změny, bez letu jen sevření
 		// vybraného uzlu do nové volné plochy níž
 		const jenRozmer = shodnyBod(delta, [0, 0, 0]) && Math.abs(k - 1) <= 1e-12 && shodnyBod(q, pred.q);
-		if (jenRozmer && (letNm || (pred.w === sirka && pred.h === vyska))) return;
+		// Editor se dělí až po startu letu. Při zúžení může záběr poprvé omezit šířka.
+		const prepocitat = letNm?.konec.editorVedle && pred.w !== sirka;
+		if (!prepocitat && jenRozmer && (letNm || (pred.w === sirka && pred.h === vyska))) return;
 		p.posun = add(p.posun, delta); p.dOtevreni *= k;
 		// B = referenční bod ve starých souřadnicích (null = bod v rovině cíle pod středem staré volné plochy)
 		const prevod = (c: Kamera3d, B: number[] | null, omez = false): Kamera3d => {
@@ -1805,7 +1810,8 @@ const kresliTagy = vytvorKresleniTagu(dokument => vytvorPrvek(dokument, 'canvas'
 		if (letNm) {
 			const l = letNm;
 			letNm = null;
-			zacniLetNm(l.navrat ? posunKamery(l.konec.kamera, delta) : prevod(l.konec.kamera, l.konec.kotva), add(l.konec.kotva, delta), l.navrat, l.poTe);
+			if (prepocitat) letOtevreniNm(p, true);
+			else zacniLetNm(l.navrat ? posunKamery(l.konec.kamera, delta) : prevod(l.konec.kamera, l.konec.kotva), add(l.konec.kotva, delta), l.navrat, l.poTe, l.konec.editorVedle);
 		}
 		spinave = true;
 	}

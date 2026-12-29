@@ -49,12 +49,62 @@ export const rozsireniEditoru = [
 
 interface Par {
   list: WorkspaceLeaf;
+  vratSirku?: (app: App) => void;
   view: MarkdownView;
   soubor: TFile;
   editor: Editor;
   snimek?: { strom: StromPoznamky; k1: number; text: string };
   prodleva?: number;
   cesta: string; // klíč snímku mapy zůstává stejný i po přejmenování
+}
+
+// Jediný nepovinný doplněk k veřejnému API. Obsidian rozděluje váhu, ne počet pixelů.
+interface RozmerSkupiny {
+  dimension?: number | null;
+  setDimension?(vaha: number | null): void;
+}
+
+function rozmer(rodic: WorkspaceLeaf['parent']) {
+  try {
+    const skupina = rodic as RozmerSkupiny;
+    if (typeof skupina?.setDimension !== 'function') return;
+    const vaha = skupina.dimension ?? null;
+    if (vaha !== null && (!Number.isFinite(vaha) || vaha <= 0)) return;
+    return { skupina: rodic, vaha, nastav: skupina.setDimension.bind(skupina) };
+  } catch { return; }
+}
+
+function rozdelSirku(mapa: WorkspaceLeaf, editor: WorkspaceLeaf, sirka: number, pred: ReturnType<typeof rozmer>) {
+  const m = rozmer(mapa.parent), e = rozmer(editor.parent);
+  if (!m || !e || m.skupina === e.skupina || !(sirka > 0)) return;
+  const puvodni = pred?.skupina === m.skupina ? pred.vaha : null;
+  const celek = puvodni ?? (m.vaha && e.vaha ? m.vaha + e.vaha : 1);
+  const podil = Math.min(0.5, Math.max(0.25, 280 / sirka));
+  try {
+    e.nastav(celek * podil);
+    m.nastav(celek * (1 - podil));
+  } catch {
+    // I druhý zápis může selhat. Vrať obě skupiny do stavu těsně po splitu.
+    for (const r of [m, e]) {
+      try { r.nastav(r.vaha); } catch { /* nekompatibilní verze */ }
+    }
+    return;
+  }
+  return (app: App) => {
+    if (mapa.parent !== m.skupina) return;
+    // Po detach už list nemusí znát rodiče. Další záložka i změna souboru příčku zachovají.
+    let zustala = false;
+    app.workspace.iterateAllLeaves(list => {
+      if (list.parent === e.skupina) zustala = true;
+    });
+    if (zustala) return;
+    // Posun vnější příčky mění součet vah, který teď patří mapě.
+    const a = rozmer(m.skupina), b = rozmer(e.skupina);
+    if (!a || !b) return;
+    const soucet = (a.vaha ?? 1) + (b.vaha ?? 1);
+    if (!Number.isFinite(soucet)) return;
+    try { a.nastav(soucet); } catch { /* rozložení mezitím převzal hostitel */ }
+  };
 }
 
 export class EditorPoznamky {
@@ -86,7 +136,11 @@ export class EditorPoznamky {
   }
 
   kontrola() {
-    if (this.par && !this.souhlasi(this.par)) this.ztratList();
+    if (this.par && !this.souhlasi(this.par)) {
+      const { vratSirku } = this.par;
+      this.ztratList();
+      vratSirku?.(this.app);
+    }
   }
 
   // Mapa drží původní klíč snímku, Upravit potřebuje aktuální cestu.
@@ -191,13 +245,16 @@ export class EditorPoznamky {
       if (znovu && !this.zruseno) this.par = pred;
       return;
     }
+    const sirka = this.listMapy.view?.containerEl?.clientWidth;
+    const predDelenim = znovu ? undefined : rozmer(this.listMapy.parent);
     const list = znovu ? pred.list : this.app.workspace.createLeafBySplit(this.listMapy, 'vertical', true);
+    const vratSirku = znovu ? pred.vratSirku : rozdelSirku(this.listMapy, list, sirka, predDelenim);
     await list.openFile(f, { active: false, state: { mode: 'source', source: true } });
     if (list.isDeferred) await list.loadIfDeferred();
     if (this.zruseno) return;
     const view = list.view;
     if (!(view instanceof MarkdownView) || view.file !== f || this.app.vault.getFileByPath(f.path) !== f) throw new Error(this.texty.otevreni);
-    const p = { list, view, editor: view.editor, soubor: f, cesta };
+    const p = { list, vratSirku, view, editor: view.editor, soubor: f, cesta };
     if (!this.souhlasi(p)) throw new Error(this.texty.otevreni);
     this.par = p;
     if (poradi !== this.poradi) return;
@@ -226,7 +283,10 @@ export class EditorPoznamky {
     const p = this.par;
     this.odpoj();
     if (!p || !this.volny(p) || !await this.uloz(p)) return;
-    if (poradi === this.poradi) p.list.detach();
+    if (poradi === this.poradi) {
+      p.list.detach();
+      p.vratSirku?.(this.app);
+    }
     else this.par = p;
   }
 
