@@ -17,7 +17,7 @@ import { setCssStyles } from './css-styly.ts';
  *   s plochou na obrazovce, vodorovně i svisle protíná kořen. Překryv = kořen.bottom − lišta.top z getBoundingClientRect (transform
  *   se v rectu projeví). Diagnostika (src/diagnostika.ts) navíc zaznamená každou .mobile-navbar s důvodem neviditelnosti a prvky
  *   vyňaté z toku ve spodní polovině mimo listy; chování to neovlivní.
- * - třída TRIDA_HLEDANI_S_KLAVESNICI na kořeni : dokud je otevřená klávesnice (změřený padding > 0,
+ * - třída TRIDA_HLEDANI_S_KLAVESNICI na kořeni : dokud je otevřená klávesnice (na mobilu změřený padding aspoň MIN_KLAVESNICE_PX,
  *   nebo třída klavesnice od jádra při překryvné klávesnici) a fokus je v hledání, styles.css schová panel vybraného uzlu; po zavření
  *   klávesnice se vrátí, výběr ani pohled se nemění (jádro o tom neví). Jen třída, ať se dá chování změnit bez zásahu do logiky.
  * Měří se při připojení, při změně velikosti contentEl (ResizeObserver), při resize a orientationchange okna, při resize visualViewport,
@@ -39,6 +39,11 @@ import { setCssStyles } from './css-styly.ts';
 export const PROMENNA_ODSAZENI = '--mozek-odsazeni-dole';
 export const PROMENNA_PREKRYVU = '--mozek-prekryv-dole';
 export const TRIDA_HLEDANI_S_KLAVESNICI = 'hledani-s-klavesnici';
+/**
+ * Od kolika px je spodní padding hostitele na mobilu klávesnice. Stálý okraj view-content je 34 px (napodobený tablet) a 32 px (PC, Obsidian 1.16.2),
+ * klávesnice telefonu 358 px (diagnostika). Výška klávesnice tabletu a lišty nad ní při fyzické klávesnici je NEOVĚŘENO.
+ */
+export const MIN_KLAVESNICE_PX = 100;
 /** Kontejner spodní lišty Obsidianu mobilu (fórum Obsidianu 2026, proti zdroji NEOVĚŘENO; snímek diagnostiky nese, co se našlo). */
 export const TRIDA_LISTY_HOSTITELE = 'mobile-navbar';
 /** Třída předka (body), se kterou Obsidian lištu skrývá (tamtéž). */
@@ -144,9 +149,9 @@ export function prvkyMimoTok(koren: HTMLElement, dokument: Document, max = 30): 
   return nalezene;
 }
 
-/** Otevřená klávesnice (změřený padding hostitele, nebo třída klavesnice od jádra) a fokus v hledání mapy. */
+/** Otevřená klávesnice (změřený padding hostitele od MIN_KLAVESNICE_PX, nebo třída klavesnice od jádra) a fokus v hledání mapy. */
 export function hledaniSKlavesnici(koren: HTMLElement, dokument: Document, odsazeni: number): boolean {
-  if (!(odsazeni > 0 || koren.classList.contains('klavesnice'))) return false;
+  if (!(odsazeni >= MIN_KLAVESNICE_PX || koren.classList.contains('klavesnice'))) return false;
   const hledani = koren.querySelector('.hledani'), aktivni = dokument.activeElement;
   return !!hledani && !!aktivni && hledani.contains(aktivni);
 }
@@ -196,7 +201,8 @@ export function pripojProstorListu(contentEl: HTMLElement, registruj: (cil: Even
     const listy = listyHostitele(koren, dokument);
     prepojListy(listy.map((l) => l.prvek));
     nastav(koren, PROMENNA_PREKRYVU, `${Math.max(prekryvListy(koren, vyberListu(listy)), mobil ? Math.max(0, koren.getBoundingClientRect().bottom - (okno.innerHeight - odsazeniDole(insetSonda, okno))) : 0)}px`);
-    const skryt = hledaniSKlavesnici(koren, dokument, odsazeni);
+    // Na PC padding klávesnici neznamená nikdy (motiv ho může mít libovolný), na mobilu až od MIN_KLAVESNICE_PX.
+    const skryt = hledaniSKlavesnici(koren, dokument, mobil ? odsazeni : 0);
     if (koren.classList.contains(TRIDA_HLEDANI_S_KLAVESNICI) !== skryt) koren.classList.toggle(TRIDA_HLEDANI_S_KLAVESNICI, skryt);
   };
   registruj(okno, 'resize', zmer);
