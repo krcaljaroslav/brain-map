@@ -69,7 +69,7 @@ export class MozekPohled extends ItemView {
   private nahledy?: Nahledy;
   private readonly zEditoru = new Map<string, Vysledek>();
   private odpojKostru?: () => void;
-  private odkladKostry?: ReturnType<typeof globalThis.setTimeout>;
+  private odkladKostry?: number;
   private readonly zachyceneUkazatele = new Set<number>();
   private posledniKostra = -Infinity;
   private readonly zmenyKostry = new Map<string, Vysledek>();
@@ -346,7 +346,7 @@ export class MozekPohled extends ItemView {
   }
 
   private zrusOdkladKostry(): void {
-    globalThis.clearTimeout(this.odkladKostry);
+    window.clearTimeout(this.odkladKostry);
     this.odkladKostry = undefined;
     this.zmenyKostry.clear();
   }
@@ -366,7 +366,7 @@ export class MozekPohled extends ItemView {
     // Odstup měříme od skutečného překreslení, včetně konce krátkých běhů.
     const zbyva = this.posledniKostra + ODSTUP_KOSTRY_MS - performance.now();
     if (zbyva > 0 || this.editor?.pamet.panel || this.probihaInterakce(this.mapa.ladeni)) {
-      this.odkladKostry = globalThis.setTimeout(() => this.promitniKostru(), zbyva > 0 ? Math.ceil(zbyva) : 200);
+      this.odkladKostry = window.setTimeout(() => this.promitniKostru(), zbyva > 0 ? Math.ceil(zbyva) : 200);
       return;
     }
     const { nodes, kostra } = this.data;

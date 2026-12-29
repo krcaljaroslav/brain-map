@@ -111,7 +111,7 @@ Pokud je ve složce pluginu testovací seznam `parita-seznam.json`, příkaz mí
 
 ## Changelog
 
-**0.3.0** - Ve 2D při přiblížení rostou z poznámky větve. Note map je propojí s editorem vlevo na PC a tabletu. Telefon nabízí Text / Map / Split. Ve 2D a v části Text uvidíš náhledy místních obrázků. Větve se mění s textem a měřidlo ukazuje čas otevření.
+**0.3.0-0.3.1** - Ve 2D při přiblížení rostou z poznámky větve. Note map je propojí s editorem vlevo na PC a tabletu. Telefon nabízí Text / Map / Split. Ve 2D a v části Text uvidíš náhledy místních obrázků. Větve se mění s textem a měřidlo ukazuje čas otevření. 0.3.1 opravuje upozornění z automatické kontroly pluginů Obsidianu, mapa funguje stejně.
 
 **0.2.3-0.2.4** - Přehrávání historie má pod hůlkou posuvník rychlosti v souborech za sekundu, vidět jen během přehrávání. Kamera jde rovnou na celek a během přehrávání se nehýbe, kroužení ve 3D do konce stojí. 0.2.4 nahrazuje CSS selektor, který Obsidian hlásí jako pomalý, takže rozložení lišty už nestojí přepočet stylů navíc.
 

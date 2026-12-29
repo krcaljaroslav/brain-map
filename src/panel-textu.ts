@@ -182,7 +182,7 @@ function dokonci<T>(kroky: Generator<void, T>): T {
 
 function* krokyBloku(radky: readonly string[], nadpisy: ReadonlyMap<number, number>, sekceNadpisu: ReadonlyMap<number, number>,
 	blokyGeneratoru: ReadonlyMap<number, 'kod' | 'cara'>, polozkyGeneratoru?: ReadonlySet<number>) {
-	const bloky: (BlokMD | null)[] = new Array(radky.length).fill(null);
+	const bloky = new Array<BlokMD | null>(radky.length).fill(null);
 	// další řádky víceřádkového nadpisu podle sekce parseru (setext: podtržení je poslední řádek sekce)
 	const castNadpisu = new Map<number, { uroven: number; podtrzeni: boolean }>();
 	for (const [radek, konec] of sekceNadpisu) {
@@ -305,7 +305,7 @@ function* krokyBloku(radky: readonly string[], nadpisy: ReadonlyMap<number, numb
 			return;
 		}
 		// líné pokračování: řádek bez odsazení těsně pod odstavcem položky patří do položky a seznam nezavře (k3)
-		const line = pokracujeOdstavec && predchozi!.polozka && seznam.length > 0;
+		const line = pokracujeOdstavec && predchozi.polozka && seznam.length > 0;
 		if (odsazeni.sloupec === 0 && !citace && !line) seznam.length = 0;
 		const callout = citace ? /^\[![\w-]+\][+-]?[ \t]*/.exec(zbytek) : null;
 		const pokracovani = seznam.length > 0 && (odsazeni.sloupec > 0 || line);
@@ -551,7 +551,9 @@ export function nadpisyPanelu(zdroj: ObsahPanelu) {
 /** Zásah znaku včetně skryté syntaxe; kurzor prohlížeče vrací nejbližší hranici, ne znak pod klikem. */
 function kliknutyZnak(dokument: Document, radek: HTMLElement, x: number, y: number): number | null {
 	const caret = dokument.caretPositionFromPoint?.(x, y);
-	const starsi = caret ? null : dokument.caretRangeFromPoint?.(x, y);
+	// Starší WebView zná jen Range. Volání přes dokument zachová příjemce metody.
+	const webView: { caretRangeFromPoint?(x: number, y: number): Range | null } = dokument;
+	const starsi = caret ? null : webView.caretRangeFromPoint?.(x, y);
 	const uzel = caret?.offsetNode ?? starsi?.startContainer, offset = caret?.offset ?? starsi?.startOffset;
 	const rozsah = dokument.createRange();
 	type Vzdalenost = { dy: number; dx: number };

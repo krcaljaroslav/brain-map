@@ -16,7 +16,7 @@ type Volno = (x0: number, y0: number, x1: number, y1: number) => boolean;
 interface Let3d { zachovejCil?: boolean; start: number; trvani: number; odKam: number[]; doKam: number[]; odCile: number[]; doCile: number[]; poTe: (() => void) | null; orientace: { osa: number[]; uhel: number }; odD: number; doD: number; bezpecnaD: number; konecPuvodni: number; lokalniNahoru: number[]; t?: number; navaz: { t0: number; cil: number[]; d: number } }
 export interface Kamera3d { kam: number[]; cil: number[]; nahoru: number[] }
 /** Note map ve 3D (C1): co dodá mapa.ts při otevření - strom a rozložení (rozlozeni.ts), barvy hlavních větví jako 2D, volná plocha pro popisky. */
-export interface VstupPoznamky3d { uzel: number; strom: StromPoznamky; roz: RozlozeniNoteMap; editorVedle?: boolean; barvy(): readonly string[]; plocha(): readonly [number, number, number, number] }
+export interface VstupPoznamky3d { uzel: number; strom: StromPoznamky; roz: RozlozeniNoteMap; editorVedle?: boolean; barvy: () => readonly string[]; plocha: () => readonly [number, number, number, number] }
 interface StavNoteMap3d extends VstupPoznamky3d {
  /** světové jednotky na jednotku rozložení; pocatek = posuvný počátek (bod poznámky ve světě), k němu jsou pozice i kamera Note map */
  s: number; pocatek: number[]; zLok: Float64Array; alfa: Float32Array; dosah: number;
@@ -68,7 +68,7 @@ export interface Jadro3d {
  POPISEK_OD: number; PREHLED_DO: number; MAX_POPISKU: number; RUST_POPISKU_SE_ZOOMEM: number; PRAH_ROZESTUPU: number; rozpocetPopiskuZaklad(w: number, h: number): number; promitni2d(i: number): number[];
  odchylka(this: void, text: string, sul: string): number; hexNaRgb(hex: string): number[]; rgbNaCss(rgb: number[], alfa: number): string;
  vazbyUzlu(i: number): { ven: Map<number, number>; dovnitr: Map<number, number> };
- velikostPopisku(i: number): number; pismoPopisku(i: number, velikost: number): string; sirkaTextu(c: CanvasRenderingContext2D, text: string, pismo: string): number;
+ velikostPopisku(i: number): number; pismoPopisku(i: number, velikost: number): string; sirkaTextu: (c: CanvasRenderingContext2D, text: string, pismo: string) => number;
  vypadek3d(duvod?: string): void; oznacPodporu3d(): void; hlaska(text: string | null): void; infoZavislosti(text: string): void;
  zavriVysledky(): void; vyber(i: number): void; aktualizujCelek?(): void; zmerSnimek?(zacatek: number): void;
  /** Note map ve 3D: z vykresleného snímku pro ovládání úrovní (mapa.ts aktualizujOvladaniPoznamky), ťuknutí na uzel Note map */

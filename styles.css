@@ -235,14 +235,16 @@
 .mozek-koren .panel-karta[hidden] { display: none; }
 .mozek-koren .panel-karta[aria-expanded] { border-color: var(--mozek-okraj); color: var(--mozek-text); }
 .mozek-koren .panel-karta:hover, .mozek-koren .panel-karta:focus-visible { border-color: var(--mozek-akcent); }
+.mozek-koren .panel.s-notemap { --karta-tlacitko: 36px; }
 .mozek-koren .panel.s-notemap .panel-hlava { align-items: center; }
+.mozek-koren .panel.s-notemap .panel-hlava .tlacitko { min-height: var(--karta-tlacitko); min-width: var(--karta-tlacitko); }
 .mozek-koren .panel.s-notemap .panel-hlava h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
 .mozek-koren .panel.s-notemap .panel-cesta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
 @container (min-width: 701px) and (min-height: 501px) {
 	.mozek-koren .panel.s-notemap { width: min(380px, calc(100% - 24px)); padding: 8px 10px; }
 	.mozek-koren .panel.s-notemap .panel-hlava { gap: 6px; }
 	.mozek-koren .panel.s-notemap .panel-hlava h2 { font-size: 15px; }
-	.mozek-koren .panel.s-notemap .panel-hlava .tlacitko { min-height: 32px; min-width: 32px; }
+	.mozek-koren .panel.s-notemap { --karta-tlacitko: 32px; }
 	.mozek-koren .panel.s-notemap .panel-cesta { margin-top: 2px; }
 	/* řádek s textem vybraného uzlu má místo i bez výběru: karta drží stálou výšku a panel textu vedle záběru při výběru
 	   neposkakuje (na úzkém displeji ne - tam by vyhrazený řádek ubral pás pro záběr Note map) */
@@ -263,7 +265,7 @@
 	.mozek-koren .panel.s-notemap { padding: 8px 10px; }
 	.mozek-koren .panel.s-notemap .panel-hlava { gap: 6px; }
 	.mozek-koren .panel.s-notemap .panel-hlava h2 { font-size: 15px; }
-	.mozek-koren .panel.s-notemap .panel-hlava .tlacitko { min-height: 40px; min-width: 40px; }
+	.mozek-koren .panel.s-notemap { --karta-tlacitko: 40px; }
 	.mozek-koren .panel.s-notemap .panel-cesta { margin-top: 0; }
 	.mozek-koren .panel.s-notemap .panel-cisla { margin-top: 0; gap: 14px; }
 	.mozek-koren .panel.s-notemap .panel-cisla button { height: 40px; min-height: 40px; min-width: 40px; margin: 0; }
@@ -275,16 +277,17 @@
 }
 /* jen viditelná karta mimo hledání s klávesnicí: jinak by display:flex přebil display:none z .hledani-s-klavesnici (ladeni2 k2) */
 .mozek-koren:not(.hledani-s-klavesnici) .panel.s-notemap.sbalena:not([hidden]) { display: flex; align-items: center; gap: 8px; }
-.mozek-koren .panel.s-notemap.sbalena .panel-hlava { display: contents; }
+/* Tlačítka zůstanou v hlavičce i v pořadí pro Tab. Za počty jim patří dvě šířky a dvě mezery. */
+.mozek-koren .panel.s-notemap.sbalena .panel-hlava { flex: 1 1 auto; min-width: 0; min-height: var(--karta-tlacitko); gap: 8px; }
 .mozek-koren .panel.s-notemap.sbalena .panel-hlava h2 { order: 0; flex: 1 1 auto; }
-.mozek-koren .panel.s-notemap.sbalena .panel-cisla { order: 1; margin: 0; flex: 0 0 auto; flex-wrap: nowrap; gap: 10px; white-space: nowrap; }
+.mozek-koren .panel.s-notemap.sbalena .panel-cisla { margin: 0; margin-inline-end: calc(2 * var(--karta-tlacitko) + 16px); flex: 0 0 auto; flex-wrap: nowrap; gap: 10px; white-space: nowrap; }
 .mozek-koren .panel.s-notemap.sbalena .panel-cisla button { font-size: 0; }
 .mozek-koren .panel.s-notemap.sbalena .panel-cisla b { font-size: 13px; }
 .mozek-koren .panel.s-notemap.sbalena .panel-cisla [data-seznam="tags"] b::before { content: "#"; }
 .mozek-koren .panel.s-notemap.sbalena .panel-cisla [data-seznam="outgoing"] b::before { content: "→"; }
 .mozek-koren .panel.s-notemap.sbalena .panel-cisla [data-seznam="incoming"] b::before { content: "←"; }
-.mozek-koren .panel.s-notemap.sbalena .panel-karta { order: 2; flex: 0 0 auto; }
-.mozek-koren .panel.s-notemap.sbalena .panel-hlava .tlacitko-ikona { order: 3; flex: 0 0 auto; }
+.mozek-koren .panel.s-notemap.sbalena .panel-karta { position: absolute; inset-inline-end: calc(18px + var(--karta-tlacitko)); }
+.mozek-koren .panel.s-notemap.sbalena .panel-hlava .tlacitko-ikona { position: absolute; inset-inline-end: 10px; }
 .mozek-koren .panel.s-notemap.sbalena .panel-cesta, .mozek-koren .panel.s-notemap.sbalena .panel-akce, .mozek-koren .panel.s-notemap.sbalena .notemap-ovladani { display: none; }
 
 .mozek-koren .notemap-casti {
@@ -362,10 +365,10 @@
 .mozek-koren .obal-text .radek.h5 { font-size: 0.95em; }
 .mozek-koren .obal-text .radek.h6 { font-size: 0.9em; color: #c8d2ee; }
 .mozek-koren .obal-text strong { font-weight: 700; color: #f2f6ff; }
-.mozek-koren .obal-text code, .mozek-koren .obal-text .radek.kod { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.92em; }
+.mozek-koren .obal-text code, .mozek-koren .obal-text .radek.kod { font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.92em; }
 .mozek-koren .obal-text code { padding: 0 3px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); }
 .mozek-koren .obal-text mark { color: inherit; background: rgba(255, 209, 102, 0.28); border-radius: 3px; }
-.mozek-koren .obal-text .md-odkaz { color: #8fd3ff; text-decoration: underline; text-decoration-color: rgba(143, 211, 255, 0.45); text-underline-offset: 2px; }
+.mozek-koren .obal-text .md-odkaz { color: #8fd3ff; border-bottom: 1px solid rgba(143, 211, 255, 0.45); }
 .mozek-koren .obal-text .radek.odrazka, .mozek-koren .obal-text .radek.pokracovani { padding-left: calc(6px + 1.15em + var(--md-uroven, 0) * 1.25em); }
 .mozek-koren .obal-text .radek.cislovany { padding-left: calc(6px + 1.9em + var(--md-uroven, 0) * 1.25em); }
 /* číslo položky spočtené podle seznamu a úrovně (--md-cislo, řetězec CSS), značka zdroje je skrytá */
@@ -391,7 +394,7 @@
 .mozek-koren .obal-text .radek.podtrzeni { height: 0; padding: 0; overflow: hidden; }
 .mozek-koren .obal-text-telo { position: relative; }
 .mozek-koren .obal-text .radek.vybrany { background: rgba(77, 243, 255, 0.28); color: #ffffff; }
-.mozek-koren .obal-text .vybrana-cast { background: rgba(77, 243, 255, 0.28); color: #ffffff; border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.mozek-koren .obal-text .vybrana-cast { background: rgba(77, 243, 255, 0.28); color: #ffffff; border-radius: 3px; }
 .mozek-koren .obal-text-carka { position: absolute; left: 0; width: 3px; border-radius: 2px; background: #4df3ff; pointer-events: none; }
 .mozek-koren .obal-text-carka[hidden] { display: none; }
 

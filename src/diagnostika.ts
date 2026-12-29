@@ -16,15 +16,19 @@ export const SOUBOR_PARITY = 'parita-pozic.json';
 
 async function sha256(hodnota: string): Promise<string> {
   const bajty = new TextEncoder().encode(hodnota);
-  const otisk = await globalThis.crypto.subtle.digest('SHA-256', bajty);
+  const otisk = await window.crypto.subtle.digest('SHA-256', bajty);
   return Array.from(new Uint8Array(otisk), bajt => bajt.toString(16).padStart(2, '0')).join('');
+}
+
+function platneZnakyCesty(cesta: string): boolean {
+  return !cesta.includes('\\') && !cesta.includes('\0');
 }
 
 /** Samostatný export pro D1. Obsah poznámek ani jejich cesty se do výsledku nekopírují. */
 export async function sestavExportPozic(app: Pick<App, 'vault' | 'metadataCache'>, seznam: unknown) {
   if (!Array.isArray(seznam) || seznam.length === 0 || !seznam.every(
     (cesta: unknown): cesta is string => typeof cesta === 'string' && cesta.endsWith('.md')
-      && !/[\\\x00]/.test(cesta) && cesta.split('/').every(dil => dil && dil !== '..' && dil !== '.'),
+      && platneZnakyCesty(cesta) && cesta.split('/').every(dil => dil && dil !== '..' && dil !== '.'),
   ) || new Set(seznam).size !== seznam.length) {
     throw new Error(t('paritaNeplatnySeznam'));
   }

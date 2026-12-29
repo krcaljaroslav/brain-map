@@ -60,13 +60,13 @@ export interface VolbyMapy {
 	nactiStrom?(cesta: string): Promise<StromPoznamky>;
 	pozadujStrom?(cesta: string, duvod: 'rust' | 'klik', signal: AbortSignal): Promise<StromPoznamky>;
 	/** Pohled do jediné LRU bez změny pořadí. Index patří do vstupních dat. */
-	stromyVPameti?(): Iterable<readonly [number, StromPoznamky]>;
+	stromyVPameti?: () => Iterable<readonly [number, StromPoznamky]>;
 	/** Před opětovným použitím rostoucího stromu mimo otevřený panel. */
 	platiStrom?(strom: StromPoznamky): boolean;
 	/** Lokální náhled hostitele pro 2D. Po dekódování vyžádá novou kresbu. */
-	nahled?(strom: StromPoznamky, uzel: UzelPoznamky, prekresli: () => void): HTMLCanvasElement | undefined;
-	textNadpisu?(cesta: string, uzel: UzelPoznamky): string;
-	pripniStromy?(cesty: string[]): void;
+	nahled?: (strom: StromPoznamky, uzel: UzelPoznamky, prekresli: () => void) => HTMLCanvasElement | undefined;
+	textNadpisu?: (cesta: string, uzel: UzelPoznamky) => string;
+	pripniStromy?: (cesty: string[]) => void;
 	novaDataStromu?(data: DataMapy): boolean;
 	/** Uzel Note map vybraný v mapě (klik), null = výběr zrušen; hostitel podle něj posune editor. */
 	vybranUzelPoznamky?(uzel: UzelPoznamky | null, zdroj?: 'text'): void;
@@ -2620,10 +2620,12 @@ function otevriPanelPoznamky(u: number, vetev = -1, slot = -1) {
 		volby.otevrenaPoznamka?.(strom);
 		if (panel.vetev >= 0) volby.vybranUzelPoznamky?.(strom.uzly[panel.vetev] ?? null);
 		zneplatniStatiku();
-	}, chyba => {
+	}, (chyba: unknown) => {
 		if (ridic.signal.aborted || panelRustu !== panel) return;
 		zavriPanelRustu();
-		if (chyba?.name !== 'AbortError') volby.upozorni?.(String(chyba?.message ?? chyba));
+		const objekt = chyba !== null && (typeof chyba === 'object' || typeof chyba === 'function');
+		if (objekt && 'name' in chyba && chyba.name === 'AbortError') return;
+		volby.upozorni?.(String(objekt && 'message' in chyba ? chyba.message ?? chyba : chyba));
 	}).finally(() => { if (cekajiciKlik === ridic) cekajiciKlik = null; });
 	zneplatniStatiku();
 }

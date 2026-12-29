@@ -111,7 +111,7 @@ If the plugin folder contains a test list named `parita-seznam.json`, the comman
 
 ## Changelog
 
-**0.3.0** - In 2D, zoom in to grow branches from a note. Note map links branches to the editor on the left on desktop and tablet. Phones offer Text / Map / Split. Local image previews appear in 2D and Text. Branches follow edits, and the meter shows opening time.
+**0.3.0-0.3.1** - In 2D, zoom in to grow branches from a note. Note map links branches to the editor on the left on desktop and tablet. Phones offer Text / Map / Split. Local image previews appear in 2D and Text. Branches follow edits, and the meter shows opening time. 0.3.1 fixes the warnings from Obsidian's automated plugin review, and the map works the same.
 
 **0.2.3-0.2.4** - History playback has a speed slider in files per second under the wand, shown only while it plays. The camera goes straight to the overview and no longer moves during playback, and 3D orbiting pauses until it ends. 0.2.4 replaces a CSS selector that Obsidian flags as slow, so the toolbar layout no longer costs extra style recalculation.
 

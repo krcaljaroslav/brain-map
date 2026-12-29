@@ -14,7 +14,7 @@ type Beh = { data: DataMapy; index: number };
 const SOUBEH = 4;
 const ROZPOCET_MS = 3; // rezerva do osmi ms na dokončení rozpracované poznámky
 const VELKA_POZNAMKA = 32 * 1024;
-const pauza = () => new Promise<void>(resolve => globalThis.setTimeout(resolve, 0));
+const pauza = () => new Promise<void>(resolve => window.setTimeout(resolve, 0));
 
 /** Jedna fronta pro všechny listy. Z textu zůstává mezi otevřeními jen počet. */
 export class KostraPoznamek {
@@ -55,7 +55,7 @@ export class KostraPoznamek {
     }
     const beh = { data, index: 0 };
     this.beh = beh;
-    globalThis.setTimeout(() => {
+    window.setTimeout(() => {
       void this.spocitej(beh).catch(() => {
         // Nečekaná chyba nesmí zablokovat další doplnění ani zrušit novější běh.
         if (this.beh === beh) this.beh = null;

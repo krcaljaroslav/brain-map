@@ -29,7 +29,7 @@ export function prilohyPluginu(text: string, pozice: PoziceMD) {
       const cile: Cil[] = [];
       for (const m of s.matchAll(VLOZENI_WIKI)) {
         const link = m[1].trim();
-        if (wiki.get(r)?.has(link)) cile.push({line:r, link, sloupec:m.index!});
+        if (wiki.get(r)?.has(link)) cile.push({line:r, link, sloupec:m.index});
       }
       for (let j = s.indexOf('!['); j >= 0; j = s.indexOf('![', j+1)) {
         if (s[j+2] === '[' || s[j-1] === '\\') continue;

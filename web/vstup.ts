@@ -3,6 +3,7 @@
 // (#22), stav načítání a chyby HTTP, odkaz na přehled a jméno vaultu, pro Note map (B4) strom poznámky ze souboru obsahu a levý panel
 // s jejím textem jen ke čtení. Rozložení, kreslení a ovládání mapy jsou celé v jádru.
 // V repu pluginu nesmí být nic o nasazení (cesta na disku, role, seznam složek): adresy se počítají relativně ke skriptu.
+import { vytvorPrvek } from '../src/dom-prvky.ts';
 import type { DataMapy } from '../src/adapter.ts';
 import { usekVetve } from '../src/jadro/poznamka/usek.ts';
 export { usekVetve };
@@ -141,15 +142,16 @@ export function pripravData(vstup: unknown, varuj: (zprava: string) => void = ()
 	return data;
 }
 
-interface OtiskDat { sha256: string; generated: string | null; generace: string | null }
+type OtiskDat = { sha256: string; generated: string | null; generace: string | null };
 
 export async function nactiData(
-	stahni: typeof fetch, adresa: string, varuj?: (zprava: string) => void, ulozOtisk?: (otisk: OtiskDat) => void,
+	stahni: typeof fetch, adresa: string, varuj?: (zprava: string) => void, ulozOtisk?: (otisk: OtiskDat) => void, okno?: Window,
 ): Promise<DataMapy> {
 	const odpoved = await stahni(adresa, { cache: 'no-store' });
 	if (!odpoved.ok) throw new ChybaHttp(odpoved.status);
 	if (!ulozOtisk) return pripravData(await odpoved.json(), varuj);
-	if (!globalThis.crypto?.subtle) throw new Error('SHA-256 requires HTTPS or a loopback origin');
+	const { crypto } = okno ?? window;
+	if (!crypto?.subtle) throw new Error('SHA-256 requires HTTPS or a loopback origin');
 	const bajty = await odpoved.arrayBuffer();
 	const digest = await crypto.subtle.digest('SHA-256', bajty);
 	const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
@@ -336,17 +338,17 @@ export function vytvorNacitaniStromu(data: unknown, adresaDat: string, stahni: t
 	}
 	nastavData(data);
 	return { pozadujStrom, nastavData,
-		*stromyVPameti() {
+		stromyVPameti: function* (this: void) {
 			for (const {strom} of lru.values()) {
 				const i = uzelCesty.get(strom.cesta);
 				if (i !== undefined) yield [i, strom] as const;
 			}
 		},
-		textNadpisu(cesta: string, uzel: UzelPoznamky) {
+		textNadpisu: (cesta: string, uzel: UzelPoznamky) => {
 			const polozka = lru.get(klicPro(cesta) ?? '');
 			return polozka ? nadpisyPanelu(polozka.soubor).get(uzel.radekOd) ?? uzel.text : uzel.text;
 		},
-		pripniStromy(cesty: string[]) { pripnute = new Map(cesty.map((c,i) => [c,i])); },
+		pripniStromy: (cesty: string[]) => { pripnute = new Map(cesty.map((c,i) => [c,i])); },
 		pripniPanel(cesta: string | null) { cestaPanelu = cesta; },
 		nactiStrom: (cesta: string) => pozadujStrom(cesta, 'klik', new AbortController().signal),
 		soubor: (cesta: string) => precti(klicPro(cesta) ?? '')?.soubor ?? null,
@@ -354,7 +356,7 @@ export function vytvorNacitaniStromu(data: unknown, adresaDat: string, stahni: t
 }
 
 /** Start obalu nad dokumentem z web/index.html (prvky #mapa a #stav). */
-export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: string): void {
+export function spustObal(okno: typeof window, adresaSkriptu: string): void {
 	const dokument = okno.document;
 	const texty = textyWebu(jazykWebu(okno.navigator.language));
 	const pamet = vytvorPamet(() => okno.localStorage);
@@ -385,7 +387,7 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 	ukazStav(texty.mapa.nacitam, false);
 	const varuj = (zprava: string) => okno.console.warn(zprava);
 	const adresaDat = new URL('data.json', adresaSkriptu).href;
-	nactiData(okno.fetch.bind(okno), adresaDat, varuj, otisk => { otiskDat = otisk; }).then((data) => {
+	nactiData(okno.fetch.bind(okno), adresaDat, varuj, otisk => { otiskDat = otisk; }, okno).then((data) => {
 		const volbaVaultu = vytvorVolbuVaultu(pamet, vychoziVault(data, jeTelefon(okno), varuj) ?? data.vault);
 		const nacitani = vytvorNacitaniStromu(data, adresaDat, okno.fetch.bind(okno), texty.obal);
 		const panelTextu = vytvorPanelTextu(dokument, texty.obal, (radek, znak) => mapa?.vyberRadek(radek, znak));
@@ -490,14 +492,14 @@ export function spustObal(okno: Window & typeof globalThis, adresaSkriptu: strin
 function doplnObal(dokument: Document, kontejner: HTMLElement, texty: TextyWebu, adresaPrehledu: string, volba: VolbaVaultu, otisk?: OtiskDat): void {
 	const lista = kontejner.querySelector('.mozek-koren .lista'), nastaveni = kontejner.querySelector('.mozek-koren .nastaveni');
 	if (lista) {
-		const prehled = dokument.createElement('a'), nadpis = dokument.createElement('h1');
+		const prehled = vytvorPrvek(dokument, 'a'), nadpis = vytvorPrvek(dokument, 'h1');
 		prehled.className = 'obal-prehled'; prehled.href = adresaPrehledu; prehled.textContent = `‹ ${texty.obal.prehled}`;
 		prehled.setAttribute('aria-label', texty.obal.prehledPopis);
 		nadpis.className = 'obal-nadpis'; nadpis.textContent = texty.obal.nadpis;
 		lista.prepend(prehled, nadpis);
 	}
 	if (nastaveni) {
-		const pole = dokument.createElement('label'), vstup = dokument.createElement('input'), napoveda = dokument.createElement('span');
+		const pole = vytvorPrvek(dokument, 'label'), vstup = vytvorPrvek(dokument, 'input'), napoveda = vytvorPrvek(dokument, 'span');
 		pole.className = 'pole obal-vault';
 		vstup.type = 'text'; vstup.autocomplete = 'off'; vstup.spellcheck = false; vstup.value = volba.zadane(); vstup.placeholder = volba.vychozi;
 		napoveda.className = 'napoveda'; napoveda.textContent = texty.obal.jmenoVaultuNapoveda(volba.vychozi);
@@ -505,12 +507,12 @@ function doplnObal(dokument: Document, kontejner: HTMLElement, texty: TextyWebu,
 		pole.append(texty.obal.jmenoVaultu, vstup, napoveda);
 		nastaveni.append(pole);
 		if (otisk) {
-			const prehled = dokument.createElement('div');
+			const prehled = vytvorPrvek(dokument, 'div');
 			prehled.className = 'pole obal-otisk-dat';
 			prehled.append(texty.obal.otiskDat);
 			for (const [klic, hodnota] of Object.entries(otisk)) {
 				if (hodnota === null) continue;
-				const radek = dokument.createElement('span'), hodnotaPrvku = dokument.createElement('code');
+				const radek = vytvorPrvek(dokument, 'span'), hodnotaPrvku = vytvorPrvek(dokument, 'code');
 				hodnotaPrvku.dataset.otisk = klic;
 				hodnotaPrvku.textContent = hodnota;
 				radek.append(`${klic === 'sha256' ? 'SHA-256' : klic === 'generace' ? 'obsah.generace' : klic} `, hodnotaPrvku);

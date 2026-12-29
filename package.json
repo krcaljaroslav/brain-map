@@ -1,6 +1,6 @@
 {
   "name": "brain-map",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Mind map of your vault, drawn like a neural network: folders as branches, notes as leaves, links between them.",
   "main": "main.js",
   "private": true,
@@ -14,6 +14,7 @@
   },
   "license": "MIT",
   "devDependencies": {
+    "@codemirror/view": "6.38.6",
     "@types/node": "20.19.41",
     "esbuild": "0.21.5",
     "obsidian": "1.13.1",

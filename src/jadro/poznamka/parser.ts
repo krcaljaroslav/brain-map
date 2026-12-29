@@ -10,12 +10,15 @@ const POLOZKA = /^( {0,3})([-+*]|(\d{1,9})[.)])([ \t]+|$)/;
 const PLOT = /^ {0,3}(\x60{3,}(?!\x60)(?=[^\x60]*$)|~{3,})/;
 const PRAZDNY = /^[ \t]*$/;
 // Python str.strip(): navíc oddělovače U+001C až U+001F, nikoli BOM.
-const BILY_ZNAK = /[\p{White_Space}\u001c-\u001f]/u;
+function bilyZnak(znak: string): boolean {
+	const kod = znak.charCodeAt(0);
+	return (kod >= 0x1c && kod <= 0x1f) || /\p{White_Space}/u.test(znak);
+}
 
 function orez(s: string): string {
 	let od = 0, doZnaku = s.length;
-	while (od < doZnaku && BILY_ZNAK.test(s[od])) od++;
-	while (od < doZnaku && BILY_ZNAK.test(s[doZnaku - 1])) doZnaku--;
+	while (od < doZnaku && bilyZnak(s[od])) od++;
+	while (od < doZnaku && bilyZnak(s[doZnaku - 1])) doZnaku--;
 	return s.slice(od, doZnaku);
 }
 
@@ -70,7 +73,7 @@ function vlozeni(p: PoziceMD, text: string, zacatek: number) {
 	if (!text.includes('![[')) return;
 	const bezKodu = nahradKod(text, '');
 	for (const [i, radek] of bezKodu.split('\n').entries()) {
-		for (const m of radek.matchAll(/!?\[\[([^\[\]]+?)\]\]/g)) {
+		for (const m of radek.matchAll(/!?\[\[([^[\]]+?)\]\]/g)) {
 			if (m[0][0] === '!') p.embeds.push({ line: zacatek + i, link: orez(m[1].split('|', 1)[0]) });
 		}
 	}
@@ -162,7 +165,7 @@ function prerusuje(zdroj: Zdroj, i: number, mimoKontejner = false, s = zdroj.rad
 // Cíl i nepovinný titulek definice mohou začínat na následujícím řádku.
 function konecDefinice(zdroj: Zdroj, i: number): number {
 	const { radky } = zdroj;
-	const zacatek = /^ {0,3}\[[^\[\]]+\]:[ \t]*/.exec(radky[i]);
+	const zacatek = /^ {0,3}\[[^[\]]+\]:[ \t]*/.exec(radky[i]);
 	if (!zacatek) return i;
 	let j = i;
 	let cil = radky[i].slice(zacatek[0].length);
@@ -296,7 +299,7 @@ function bloky(p: PoziceMD, zdroj: Zdroj, posun: number, hloubka: number, rodic?
 			p.sections.push({ type: 'heading', line, endLine });
 		} else if (rodic?.line === line) {
 			rodic.endLine = endLine;
-			const ukol = /^\[([^\[\]])\](?:[ \t]|$)/u.exec(text);
+			const ukol = /^\[([^[\]])\](?:[ \t]|$)/u.exec(text);
 			if (ukol) rodic.task = ukol[1];
 		} else {
 			p.sections.push({ type: 'paragraph', line, endLine });

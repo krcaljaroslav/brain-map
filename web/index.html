@@ -57,10 +57,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #060913; col
 .obal-text .radek.h5 { font-size: 0.95em; }
 .obal-text .radek.h6 { font-size: 0.9em; color: #c8d2ee; }
 .obal-text strong { font-weight: 700; color: #f2f6ff; }
-.obal-text code, .obal-text .radek.kod { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.92em; }
+.obal-text code, .obal-text .radek.kod { font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.92em; }
 .obal-text code { padding: 0 3px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); }
 .obal-text mark { color: inherit; background: rgba(255, 209, 102, 0.28); border-radius: 3px; }
-.obal-text .md-odkaz { color: #8fd3ff; text-decoration: underline; text-decoration-color: rgba(143, 211, 255, 0.45); text-underline-offset: 2px; }
+.obal-text .md-odkaz { color: #8fd3ff; border-bottom: 1px solid rgba(143, 211, 255, 0.45); }
 .obal-text .radek.odrazka, .obal-text .radek.pokracovani { padding-left: calc(6px + 1.15em + var(--md-uroven, 0) * 1.25em); }
 .obal-text .radek.cislovany { padding-left: calc(6px + 1.9em + var(--md-uroven, 0) * 1.25em); }
 /* číslo položky spočtené podle seznamu a úrovně (--md-cislo, řetězec CSS), značka zdroje je skrytá */
@@ -86,7 +86,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #060913; col
 .obal-text .radek.podtrzeni { height: 0; padding: 0; overflow: hidden; }
 .obal-text-telo { position: relative; }
 .obal-text .radek.vybrany { background: rgba(77, 243, 255, 0.28); color: #ffffff; }
-.obal-text .vybrana-cast { background: rgba(77, 243, 255, 0.28); color: #ffffff; border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.obal-text .vybrana-cast { background: rgba(77, 243, 255, 0.28); color: #ffffff; border-radius: 3px; }
 .obal-text-carka { position: absolute; left: 0; width: 3px; border-radius: 2px; background: #4df3ff; pointer-events: none; }
 .obal-text-carka[hidden] { display: none; }
 @media (max-width: 700px) { .obal-text { right: calc(env(safe-area-inset-right) + 12px); width: auto; bottom: auto; max-height: var(--obal-text-max, 36vh); min-height: min(80px, var(--obal-text-max, 80px)); } }

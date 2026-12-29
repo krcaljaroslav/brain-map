@@ -151,7 +151,7 @@ export class EditorPoznamky {
   private souborTelefonu: TFile | null = null;
   private strom?: StromPoznamky;
   private vyber: UzelPoznamky | null = null;
-  private odklad?: ReturnType<typeof globalThis.setTimeout>;
+  private odklad?: number;
   private poZapisu?: { radek: number; znak: number; druh?: UzelPoznamky['druh'] };
   private zmeny?: { pred: Text; po: Text; popis: ChangeDesc };
   private presouvam = false;
@@ -327,7 +327,7 @@ export class EditorPoznamky {
   }
 
   private odpoj() {
-    globalThis.clearTimeout(this.odklad);
+    window.clearTimeout(this.odklad);
     this.odklad = undefined;
     const p = this.par;
     this.par = undefined;
@@ -358,8 +358,8 @@ export class EditorPoznamky {
       } else this.zmeny = undefined; // neúplná řada změn nezačíná u původního stromu
       this.poZapisu = { radek, znak };
       this.pamet.zapomen(this.par.cesta);
-      globalThis.clearTimeout(this.odklad);
-      this.odklad = globalThis.setTimeout(() => this.poPsani(), this.par.prodleva ?? 160);
+      window.clearTimeout(this.odklad);
+      this.odklad = window.setTimeout(() => this.poPsani(), this.par.prodleva ?? 160);
     } else if (this.odklad !== undefined) this.poZapisu = { radek, znak };
     else this.mapa()?.vyberRadek(radek, znak);
   }
@@ -384,7 +384,7 @@ export class EditorPoznamky {
   }
 
   private prestav() {
-    globalThis.clearTimeout(this.odklad);
+    window.clearTimeout(this.odklad);
     this.odklad = undefined;
     this.zmeny = undefined;
     const p = this.par;
