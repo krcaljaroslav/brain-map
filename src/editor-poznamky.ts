@@ -1,4 +1,4 @@
-import { editorInfoField, MarkdownView, Notice, Platform, type App, type Editor, TFile, type WorkspaceLeaf } from 'obsidian';
+import { editorInfoField, MarkdownView, Notice, Platform, type App, type Editor, TFile, type WorkspaceLeaf, type WorkspaceParent } from 'obsidian';
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import type { ChangeDesc, Text } from '@codemirror/state';
 import type { StromPoznamky, UzelPoznamky } from './jadro/poznamka/strom.ts';
@@ -64,46 +64,83 @@ interface RozmerSkupiny {
   setDimension?(vaha: number | null): void;
 }
 
-function rozmer(rodic: WorkspaceLeaf['parent']) {
+function rozmer(rodic: WorkspaceParent) {
   try {
     const skupina = rodic as RozmerSkupiny;
     if (typeof skupina?.setDimension !== 'function') return;
     const vaha = skupina.dimension ?? null;
-    if (vaha !== null && (!Number.isFinite(vaha) || vaha <= 0)) return;
+    if (vaha !== null && (!Number.isFinite(vaha) || vaha <= 0 || vaha >= 100)) return;
     return { skupina: rodic, vaha, nastav: skupina.setDimension.bind(skupina) };
   } catch { return; }
 }
 
-function rozdelSirku(mapa: WorkspaceLeaf, editor: WorkspaceLeaf, sirka: number, pred: ReturnType<typeof rozmer>) {
-  const m = rozmer(mapa.parent), e = rozmer(editor.parent);
-  if (!m || !e || m.skupina === e.skupina || !(sirka > 0)) return;
-  const puvodni = pred?.skupina === m.skupina ? pred.vaha : null;
-  const celek = puvodni ?? (m.vaha && e.vaha ? m.vaha + e.vaha : 1);
-  const podil = Math.min(0.5, Math.max(0.25, 280 / sirka));
+type Rozmer = NonNullable<ReturnType<typeof rozmer>>;
+
+function sousedi(app: App, mapa: WorkspaceParent, editor: WorkspaceParent) {
+  const skupiny = new Set<WorkspaceParent>();
+  app.workspace.iterateAllLeaves(list => {
+    // Soused může být celý sloupec s několika listy nad sebou.
+    let g: WorkspaceParent = list.parent;
+    while (g && g.parent !== mapa.parent) g = g.parent;
+    if (g && g !== mapa && g !== editor) skupiny.add(g);
+  });
+  const vedle: Rozmer[] = [];
+  for (const g of skupiny) {
+    const r = rozmer(g);
+    if (!r) return;
+    vedle.push(r);
+  }
+  return vedle;
+}
+
+function nastavVahy(zmeny: [Rozmer, number][]) {
+  const dotcene: Rozmer[] = [];
   try {
-    e.nastav(celek * podil);
-    m.nastav(celek * (1 - podil));
+    for (const [r, cil] of zmeny) {
+      if (r.vaha === cil) continue;
+      dotcene.push(r);
+      r.nastav(cil);
+    }
+    return true;
   } catch {
-    // I druhý zápis může selhat. Vrať obě skupiny do stavu těsně po splitu.
-    for (const r of [m, e]) {
+    // Metoda může vyhodit výjimku až po zápisu.
+    for (const r of dotcene.reverse()) {
       try { r.nastav(r.vaha); } catch { /* nekompatibilní verze */ }
     }
-    return;
+    return false;
   }
+}
+
+function rozdelSirku(app: App, mapa: WorkspaceLeaf, editor: WorkspaceLeaf, sirka: number) {
+  const m = rozmer(mapa.parent), e = rozmer(editor.parent);
+  if (!m || !e || m.skupina === e.skupina || !(sirka > 0)) return;
+  const radek = m.skupina.parent;
+  if (!radek || radek !== e.skupina.parent) return;
+  const vedle = sousedi(app, m.skupina, e.skupina);
+  if (!vedle) return;
+  // Split půlí váhu mapy. Bez vah měl každý panel před dělením stejný díl.
+  const celek = m.vaha && e.vaha ? m.vaha + e.vaha : 100 / (vedle.length + 1);
+  const podil = Math.min(0.5, Math.max(0.25, 280 / sirka));
+  const zmeny: [Rozmer, number][] = [[e, celek * podil], [m, celek * (1 - podil)]];
+  for (const r of vedle) if (r.vaha === null) zmeny.push([r, celek]);
+  if (!nastavVahy(zmeny)) return;
   return (app: App) => {
     if (mapa.parent !== m.skupina) return;
+    if (m.skupina.parent !== radek) return;
     // Po detach už list nemusí znát rodiče. Další záložka i změna souboru příčku zachovají.
     let zustala = false;
     app.workspace.iterateAllLeaves(list => {
       if (list.parent === e.skupina) zustala = true;
     });
     if (zustala) return;
-    // Posun vnější příčky mění součet vah, který teď patří mapě.
     const a = rozmer(m.skupina), b = rozmer(e.skupina);
-    if (!a || !b) return;
-    const soucet = (a.vaha ?? 1) + (b.vaha ?? 1);
-    if (!Number.isFinite(soucet)) return;
-    try { a.nastav(soucet); } catch { /* rozložení mezitím převzal hostitel */ }
+    const ostatni = sousedi(app, m.skupina, e.skupina);
+    if (!a?.vaha || !b?.vaha || !ostatni?.length || ostatni.some(r => !r.vaha)) return;
+    // Z mapy zbývá 100 - e, po křížku hostitel už přepočetl zbytek na 100.
+    const zbytek = a.vaha + ostatni.reduce((s, r) => s + r.vaha!, 0);
+    const pomer = (100 - b.vaha) / zbytek;
+    nastavVahy([[a, a.vaha * pomer + b.vaha],
+      ...ostatni.map((r): [Rozmer, number] => [r, r.vaha! * pomer])]);
   };
 }
 
@@ -246,9 +283,8 @@ export class EditorPoznamky {
       return;
     }
     const sirka = this.listMapy.view?.containerEl?.clientWidth;
-    const predDelenim = znovu ? undefined : rozmer(this.listMapy.parent);
     const list = znovu ? pred.list : this.app.workspace.createLeafBySplit(this.listMapy, 'vertical', true);
-    const vratSirku = znovu ? pred.vratSirku : rozdelSirku(this.listMapy, list, sirka, predDelenim);
+    const vratSirku = znovu ? pred.vratSirku : rozdelSirku(this.app, this.listMapy, list, sirka);
     await list.openFile(f, { active: false, state: { mode: 'source', source: true } });
     if (list.isDeferred) await list.loadIfDeferred();
     if (this.zruseno) return;
