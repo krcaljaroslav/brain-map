@@ -22,6 +22,7 @@ Brain Map kreslí tvůj vault v Obsidianu jako neuronovou síť: složky tvoří
 |--------|---------|
 | Mapa vaultu | Zobrazuje složky, poznámky a odkazy z tvého vaultu ve 2D nebo 3D. |
 | Hledání | Najde složky a soubory podle názvu a přeletí k vybranému výsledku. |
+| [Note map](#note-map) | Rozvine poznámku do větví z nadpisů, odrážek a vět, vedle nich máš její text. |
 | Větve | Sbal složky pod kořenem vaultu nebo použij **Expand all** a **Collapse all**. |
 | Panel výběru | Ukáže název, cestu a počty příchozích a odchozích odkazů uzlu, u složek také počet přímých dětí včetně podsložek a souborů mimo Markdown. Soubory otevřeš přes **Open note**, složky pod kořenem vaultu sbalíš či rozbalíš přes **Collapse** / **Expand**. |
 | Seznamy souborů a vazeb | Kliknutím na nenulový počet zobrazíš přímé děti nebo propojené poznámky; výběrem položky k ní přeletíš a přes **Back** se vrátíš. Seznam ukáže nejvýše 500 položek. |
@@ -55,6 +56,8 @@ Otevři **Settings → Community plugins → Browse**, vyhledej **Brain Map**, n
 | Obnovení stromu | Po přidání, smazání, přesunu nebo přejmenování souborů stiskni **Refresh map** v panelu **Settings**, ikonu obnovení v záhlaví karty mapy nebo spusť **Brain Map: Refresh map**. Odkazy mezi existujícími uzly se aktualizují, když je Obsidian rozliší. |
 
 ### Note map
+
+<img src="assets/brain-map-note-map.png" alt="Note map na PC: vlevo poznámka v editoru, vpravo její nadpisy a odrážky jako větve" width="100%" />
 
 Přibliž ve 2D poznámku. Z výhonků postupně vyrostou nadpisy, odrážky a věty. Text zobrazíš tlačítkem **Note map** na kartě nebo kliknutím na větev. Ve 3D otevře tlačítko samostatnou mapu poznámky. Měřidlo ukazuje milisekundy od kliku po první snímek se stromem.
 

@@ -22,6 +22,7 @@ Brain Map draws your Obsidian vault like a neural network: folders form branches
 |---------|--------------|
 | Vault map | Shows folders, notes and links from your vault in 2D or 3D. |
 | Search | Finds folders and files by name and flies to the selected result. |
+| [Note map](#note-map) | Opens a note as branches made of its headings, bullets and sentences, next to its text. |
 | Branches | Collapse folders below the vault root, or use **Expand all** and **Collapse all**. |
 | Selection panel | Shows the node name, path and incoming/outgoing link counts; folders also show their direct children, subfolders and non-note files included. Use **Open note** for files or **Collapse** / **Expand** for folders below the vault root. |
 | File and link lists | Click a nonzero count for direct children or linked notes; select an entry to fly there and use **Back** to return. Lists show up to 500 entries. |
@@ -55,6 +56,8 @@ Open **Settings → Community plugins → Browse**, search for **Brain Map**, in
 | Refresh the tree | After adding, deleting, moving or renaming files, press **Refresh map** in the map's **Settings**, use the refresh icon in the map's header, or run **Brain Map: Refresh map**. Links between existing nodes update when Obsidian resolves them. |
 
 ### Note map
+
+<img src="assets/brain-map-note-map.png" alt="Note map on desktop: the note in the editor on the left, its headings and bullets as branches on the right" width="100%" />
 
 Zoom in on a note in 2D until its shoots grow into headings, bullets and sentences. Select **Note map** on the card or click a branch to see the text. In 3D the button opens a separate Note map. The meter shows milliseconds from the click to the first frame with the tree.
 
